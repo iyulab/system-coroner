@@ -28,6 +28,15 @@ public class ReadingTests
     public void Records_without_an_event_number_are_skipped_and_the_rest_kept() =>
         Assert.Single(WindowsEventXml.ParseMany(Xml(Security, 4625, "").Replace("4625", "x") + Xml(Security, 4625, "")));
 
+    [Fact]
+    public void A_damaged_record_never_hides_its_neighbours()
+    {
+        static string Named(string name) => Xml(Security, 4625, $"<EventData><Data Name='TargetUserName'>{name}</Data></EventData>");
+        var events = WindowsEventXml.ParseMany(Named("a&#x1;b") + Named("c\u0001\uD800d") + Named("<broken") + Named("last&#10;&lt;Event&gt;"), out var skipped);
+        Assert.Equal(["a\uFFFDb", "c\uFFFD\uFFFDd", "last\n<Event>"], events.Select(e => e.Field("TargetUserName")));
+        Assert.Equal(1, skipped);
+    }
+
     [Theory]
     [InlineData("CLIENT", "203.0.113.7", "203.0.113.7")]
     [InlineData("클라이언트", "203.0.113.7", "203.0.113.7")]

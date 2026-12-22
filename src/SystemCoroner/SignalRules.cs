@@ -35,7 +35,7 @@ public static partial class SignalRules
             case (Providers.SecurityAuditing, 4728 or 4732 or 4756):
                 return GroupSeverity(e.Field("TargetSid")) is { } severity
                     ? Signal(SignalIds.PrivilegedGroupMember, severity, "T1098.007",
-                        $"{e.Field("MemberName") ?? e.Field("MemberSid") ?? "An account"} was added to {Value(e, "TargetUserName")} by {Value(e, "SubjectUserName")}.")
+                        $"{Clip(e.Field("MemberName") ?? e.Field("MemberSid") ?? "An account")} was added to {Value(e, "TargetUserName")} by {Value(e, "SubjectUserName")}.")
                     : null;
 
             case (Providers.ServiceControlManager, 7045):
@@ -86,7 +86,8 @@ public static partial class SignalRules
             return new SecuritySignal(SignalIds.AccountCreated, root ? SignalSeverity.High : SignalSeverity.Medium, "T1136.001",
                 $"Account {Clip(user.Groups["name"].Value)} was created{(root ? " with root's user ID" : "")}.", time, host);
         }
-        return PrivilegedMemberPattern().Match(message) is { Success: true } member
+        var member = PrivilegedMemberPattern().Match(message);
+        return member.Success
             ? new SecuritySignal(SignalIds.PrivilegedGroupMember, SignalSeverity.High, "T1098.007",
                 $"{Clip(member.Groups["name"].Value)} was added to {member.Groups["group"].Value}.", time, host)
             : null;
@@ -119,17 +120,17 @@ public static partial class SignalRules
 
     private static bool IsSuspiciousCommand(string? command) => command is not null && SuspiciousCommandPattern().IsMatch(command);
 
-    [GeneratedRegex(@"\\(?:temp|users\\public|perflogs|\$recycle\.bin)\\|%(?:temp|tmp|comspec)%|\\\\127\.0\.0\.1\\|\\admin\$\\|(?:powershell|pwsh)(?:\.exe)?""?\s.*-(?:e|en|enc|encodedcommand|w\s+hidden)\b|\b(?:mshta|bitsadmin|certutil|regsvr32)(?:\.exe)?\b|downloadstring|frombase64string",
+    [GeneratedRegex(@"\\(?:temp|users\\public|perflogs|\$recycle\.bin)\\|%(?:temp|tmp|comspec)%|\\\\127\.0\.0\.1\\|\\admin\$\\|(?:powershell|pwsh)(?:\.exe)?""?\s(?:.*\s)?[-/–—―](?:ec|en?|enc\w*|w\w*\s+(?:h\w*|1))(?:\s|$)|\b(?:mshta|bitsadmin|certutil|regsvr32)(?:\.exe)?\b|downloadstring|frombase64string",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SuspiciousCommandPattern();
 
-    [GeneratedRegex(@"^(?:""[^""]*""|.*?\.(?:exe|sys|dll|com|bat|cmd|ps1)(?=\s|$)|\S+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:""[^""]*""|(?:(?!\s+[-/""]|://).)*?\.(?:exe|sys|dll|bat|cmd|ps1)(?=\s|$)|\S+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ProgramPattern();
 
     [GeneratedRegex(@"^new user: name=(?<name>[^,]+), UID=(?<uid>\d+)", RegexOptions.CultureInvariant)]
     private static partial Regex NewUserPattern();
 
-    [GeneratedRegex(@"^add '(?<name>[^']+)' to group '(?<group>root|sudo|wheel|admin|docker)'", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:add '(?<name>[^']+)' to group '(?<group>root|sudo|wheel|admin|docker)'|user (?<name>\S+) added by .+ to group (?<group>root|sudo|wheel|admin|docker)$|members of group (?<group>root|sudo|wheel|admin|docker) set by \S+ to (?<name>\S.*)$)", RegexOptions.CultureInvariant)]
     private static partial Regex PrivilegedMemberPattern();
 
     [GeneratedRegex(@"[\p{C}\s]+", RegexOptions.CultureInvariant)]

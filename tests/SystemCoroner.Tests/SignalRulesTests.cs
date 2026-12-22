@@ -28,6 +28,10 @@ public class SignalRulesTests
     [InlineData(@"C:\Windows\Temp\a.exe", SignalSeverity.High)]
     [InlineData(@"%COMSPEC% /c echo x > \\127.0.0.1\ADMIN$\x", SignalSeverity.High)]
     [InlineData("powershell.exe -NoP -enc SQBFAFgA", SignalSeverity.High)]
+    [InlineData("powershell -ec SQBFAFgA", SignalSeverity.High)]
+    [InlineData("pwsh /EncodedComm SQBFAFgA", SignalSeverity.High)]
+    [InlineData("powershell -WindowSt 1 -File a.ps1", SignalSeverity.High)]
+    [InlineData(@"powershell.exe -ExecutionPolicy RemoteSigned -File C:\ops\backup.ps1", SignalSeverity.Low)]
     [InlineData(@"C:\Program Files\PowerShell-Extras\tool.exe -enable", SignalSeverity.Low)]
     public void Service_severity_follows_its_command(string path, SignalSeverity expected) =>
         Assert.Equal(expected, SignalRules.Evaluate(Event("Service Control Manager", 7045, ("ServiceName", "s"), ("ImagePath", path)))!.Severity);
@@ -36,6 +40,9 @@ public class SignalRulesTests
     [InlineData(@"""C:\Program Files\Agent\agent.exe"" run --token SECRET", @"C:\Program Files\Agent\agent.exe")]
     [InlineData(@"C:\Program Files\Agent\agent.exe --token SECRET", @"C:\Program Files\Agent\agent.exe")]
     [InlineData(@"C:\tools\agent --token SECRET", @"C:\tools\agent")]
+    [InlineData(@"C:\tools\agent --url https://u:SECRET@host/a.exe", @"C:\tools\agent")]
+    [InlineData(@"agent https://u:SECRET@host/a.exe", "agent")]
+    [InlineData(@"cmd /c set P=SECRET&& a.exe", "cmd")]
     public void Arguments_of_a_service_are_not_repeated(string path, string program)
     {
         var summary = SignalRules.Evaluate(Event("Service Control Manager", 7045, ("ServiceName", "s"), ("ImagePath", path)))!.Summary;
@@ -64,9 +71,16 @@ public class SignalRulesTests
     [InlineData("new user: name=eve, UID=0, GID=0, home=/root, shell=/bin/bash, from=/dev/pts/0", SignalSeverity.High)]
     [InlineData("new user: name=bob, UID=1001, GID=1001, home=/home/bob, shell=/bin/bash", SignalSeverity.Medium)]
     [InlineData("add 'eve' to group 'sudo'", SignalSeverity.High)]
+    [InlineData("user eve added by root to group wheel", SignalSeverity.High)]
+    [InlineData("members of group sudo set by root to bob,eve", SignalSeverity.High)]
     [InlineData("add 'eve' to group 'audio'", null)]
+    [InlineData("user eve added by root to group audio", null)]
     public void Linux_account_changes_are_read(string message, SignalSeverity? expected) =>
         Assert.Equal(expected, SignalRules.EvaluateLinuxAccountMessage(message, Start, "web1")?.Severity);
+
+    [Fact]
+    public void Member_names_are_shortened_too() =>
+        Assert.InRange(SignalRules.Evaluate(Event(Security, 4728, ("TargetSid", "S-1-5-21-1-2-3-512"), ("MemberName", "CN=" + new string('x', 5000))))!.Summary.Length, 1, 400);
 
     [Fact]
     public void Attacker_chosen_names_stay_short_and_on_one_line()

@@ -1,10 +1,16 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
+using System.Xml;
 using System.Xml.Linq;
 
 namespace SystemCoroner;
 
 /// <summary>Reads Windows event XML, as printed by <c>wevtutil qe /f:xml</c> or <c>/f:RenderedXml</c> or returned by <c>EventRecord.ToXml()</c>.</summary>
-public static class WindowsEventXml
+/// <remarks>
+/// Event data can hold text chosen by an attacker, including characters that XML forbids. Each record is read by itself, so a
+/// damaged one never hides its neighbours.
+/// </remarks>
+public static partial class WindowsEventXml
 {
     private static readonly XNamespace Ns = "http://schemas.microsoft.com/win/2004/08/events/event";
 
@@ -31,12 +37,64 @@ public static class WindowsEventXml
     }
 
     /// <summary>Parses a sequence of <c>Event</c> elements without a common root. Records that cannot be used are skipped.</summary>
-    /// <exception cref="System.Xml.XmlException">The text is not well-formed XML.</exception>
-    public static IReadOnlyList<SecurityEvent> ParseMany(string xml)
+    public static IReadOnlyList<SecurityEvent> ParseMany(string xml) => ParseMany(xml, out _);
+
+    /// <summary>Parses a sequence of <c>Event</c> elements without a common root.</summary>
+    /// <param name="xml">The elements, one after another.</param>
+    /// <param name="skipped">How many records could not be used. Report it: a skipped record may be the interesting one.</param>
+    public static IReadOnlyList<SecurityEvent> ParseMany(string xml, out int skipped)
+    {
+        var events = ReadElements(xml, out skipped).Select(Parse).ToList();
+        skipped += events.Count(e => e is null);
+        return [.. events.OfType<SecurityEvent>()];
+    }
+
+    /// <summary>Splits a sequence of <c>Event</c> elements for callers that need more than <see cref="SecurityEvent"/> holds. Forbidden characters are replaced by U+FFFD.</summary>
+    /// <param name="xml">The elements, one after another.</param>
+    /// <param name="skipped">How many records are not well-formed.</param>
+    public static IReadOnlyList<XElement> ReadElements(string xml, out int skipped)
     {
         ArgumentNullException.ThrowIfNull(xml);
-        return [.. XElement.Parse($"<Events>{xml}</Events>").Elements(Ns + "Event").Select(Parse).OfType<SecurityEvent>()];
+        var elements = new List<XElement>();
+        skipped = 0;
+        // Splitting on the tags is safe: event data is escaped, so it cannot contain them.
+        for (var start = NextStart(xml, 0); start >= 0;)
+        {
+            var next = NextStart(xml, start + 1);
+            var record = xml[start..(next < 0 ? xml.Length : next)];
+            try
+            {
+                elements.Add(XElement.Parse(ForbiddenPattern().Replace(record, Allowed)));
+            }
+            catch (XmlException)
+            {
+                skipped++;
+            }
+            start = next;
+        }
+        return elements;
     }
+
+    private static int NextStart(string xml, int from)
+    {
+        for (var i = from; (i = xml.IndexOf("<Event", i, StringComparison.Ordinal)) >= 0; i++)
+            if (i + 6 < xml.Length && (xml[i + 6] == '>' || char.IsWhiteSpace(xml[i + 6]))) return i;
+        return -1;
+    }
+
+    private static string Allowed(Match match)
+    {
+        if (!match.Groups["code"].Success) return "\uFFFD";
+        var text = match.Groups["code"].Value;
+        var valid = text[0] is 'x' or 'X'
+            ? int.TryParse(text.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var code)
+            : int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out code);
+        return valid && (code is 0x9 or 0xA or 0xD or (>= 0x20 and <= 0xD7FF) or (>= 0xE000 and <= 0xFFFD) or (>= 0x10000 and <= 0x10FFFF)) ? match.Value : "\uFFFD";
+    }
+
+    // Character references, control characters, the two noncharacters XML forbids, and surrogates without their other half.
+    [GeneratedRegex(@"&#(?<code>[xX][0-9a-fA-F]+|[0-9]+);|[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]", RegexOptions.CultureInvariant)]
+    private static partial Regex ForbiddenPattern();
 
     private static Dictionary<string, string> ReadFields(XElement element)
     {

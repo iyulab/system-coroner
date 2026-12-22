@@ -1,0 +1,55 @@
+name: Publish library
+
+# Publishes src/SystemCoroner to NuGet.org at the version in its project file. Runs only when someone starts it.
+# This repository holds no NuGet credential: the packages are uploaded as an artifact and the organization's central
+# workflow pushes them. Its allowlist names this file, so renaming it means updating the allowlist first.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-library
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Stop when this version is already out
+        run: |
+          version=$(dotnet msbuild src/SystemCoroner -getProperty:Version)
+          status=$(curl -s -o /dev/null -w '%{http_code}' "https://api.nuget.org/v3-flatcontainer/systemcoroner/$version/systemcoroner.nuspec")
+          echo "SystemCoroner $version: $status"
+          [ "$status" = 404 ] || { echo "::error::SystemCoroner $version is already published (or NuGet.org did not answer)"; exit 1; }
+
+      - name: Test
+        run: dotnet run --project tests/SystemCoroner.Tests
+
+      - name: Pack
+        run: dotnet pack src/SystemCoroner -c Release -o nupkgs
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuget-packages
+          path: nupkgs/*.nupkg
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: pack
+    uses: iyulab/nuget-publish/.github/workflows/request.yml@7ee6ab6d3b22152714e9318c5c79ba4ab44854ff # main, 2026-12-17
+    permissions: {}
+    secrets: inherit

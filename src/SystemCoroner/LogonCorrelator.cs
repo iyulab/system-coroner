@@ -94,7 +94,9 @@ public sealed class LogonCorrelator(LogonCorrelatorOptions? options = null)
                 // A client that used to get in with this account and no longer does usually has an outdated password.
                 found.Add(Signal(SignalIds.BruteForce, bySource.HasSucceeded(account) && accounts <= 1 ? SignalSeverity.Medium : SignalSeverity.High, "T1110.001",
                     $"{Name(logon.Source)} failed to log on to {logon.Service} {failures} times within {_options.Window.TotalMinutes:0} minutes."));
-            if (IsSlow(bySource, logon.Time) && bySource.ShouldReport(SignalIds.SlowGuessing, logon.Time, TimeSpan.FromDays(1)))
+            // A burst is reported above. Slow guessing is what stays under those thresholds, so it needs more than one hour.
+            if (accounts < _options.SprayAccounts && failures < _options.BruteForceFailures && bySource.LastDay(logon.Time).Hours > 1
+                && IsSlow(bySource, logon.Time) && bySource.ShouldReport(SignalIds.SlowGuessing, logon.Time, TimeSpan.FromDays(1)))
             {
                 var (hours, total) = bySource.LastDay(logon.Time);
                 found.Add(Signal(SignalIds.SlowGuessing, SignalSeverity.Medium, "T1110",
@@ -108,7 +110,8 @@ public sealed class LogonCorrelator(LogonCorrelatorOptions? options = null)
             if (sources >= _options.DistributedSources && byAccount.ShouldReport(SignalIds.DistributedGuessing, logon.Time, _options.Window))
                 found.Add(Signal(SignalIds.DistributedGuessing, SignalSeverity.High, "T1110",
                     $"{sources} different sources failed to log on to {logon.Service} as {Name(logon.Account)}."));
-            else if (byAccount.DistinctLastDay(logon.Time) is var daily && daily >= _options.SlowDistinct
+            else if (sources < _options.DistributedSources && byAccount.LastDay(logon.Time).Hours > 1
+                     && byAccount.DistinctLastDay(logon.Time) is var daily && daily >= _options.SlowDistinct
                      && byAccount.ShouldReport(SignalIds.SlowGuessing, logon.Time, TimeSpan.FromDays(1)))
                 found.Add(Signal(SignalIds.SlowGuessing, SignalSeverity.Medium, "T1110",
                     $"{daily} different sources failed to log on to {logon.Service} as {Name(logon.Account)} in the last 24 hours."));

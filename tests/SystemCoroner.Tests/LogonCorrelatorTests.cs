@@ -69,6 +69,20 @@ public class LogonCorrelatorTests
     }
 
     [Fact]
+    public void A_burst_is_not_also_reported_as_slow_guessing()
+    {
+        // Twelve accounts, or twelve sources, within one minute - and again when the burst runs across the turn of an hour or one more failure follows it.
+        Assert.Equal([SignalIds.PasswordSpray, SignalIds.BruteForce], Run(Enumerable.Range(0, 12).Select(i => Fail(i / 12.0, $"user{i}"))));
+        Assert.Equal([SignalIds.DistributedGuessing], Run(Enumerable.Range(0, 12).Select(i => Fail(i / 12.0, source: $"192.0.2.{i}"))));
+        Assert.Equal([SignalIds.PasswordSpray, SignalIds.BruteForce], Run(Enumerable.Range(0, 12).Select(i => Fail(59.5 + i / 12.0, $"user{i}"))));
+        Assert.Equal([SignalIds.PasswordSpray, SignalIds.BruteForce], Run([.. Enumerable.Range(0, 12).Select(i => Fail(i / 12.0, $"user{i}")), Fail(25, "user0")]));
+    }
+
+    [Fact]
+    public void A_first_success_after_a_burst_has_gone_quiet_is_still_critical() =>
+        Assert.Contains(SignalIds.SuccessAfterFailures, Run([.. Enumerable.Range(0, 12).Select(i => Fail(i / 12.0, $"user{i}")), Success(30, "user3")]));
+
+    [Fact]
     public void A_first_success_after_a_day_of_guessing_is_critical_but_a_known_client_is_not()
     {
         var attack = Enumerable.Range(0, 60).Select(i => Fail(i * 20)).ToList();

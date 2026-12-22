@@ -31,6 +31,11 @@ public class SignalRulesTests
     [InlineData("powershell -ec SQBFAFgA", SignalSeverity.High)]
     [InlineData("pwsh /EncodedComm SQBFAFgA", SignalSeverity.High)]
     [InlineData("powershell -WindowSt 1 -File a.ps1", SignalSeverity.High)]
+    [InlineData("powershell \"-enc\" SQBFAFgA", SignalSeverity.High)]
+    [InlineData("cmd /c \"powershell -w hidden\"", SignalSeverity.High)]
+    [InlineData("powershell -w:hidden a.ps1", SignalSeverity.High)]
+    [InlineData("powershell -w \"hidden\" a.ps1", SignalSeverity.High)]
+    [InlineData("powershell -NoP -Encoding-like", SignalSeverity.Low)]
     [InlineData(@"powershell.exe -ExecutionPolicy RemoteSigned -File C:\ops\backup.ps1", SignalSeverity.Low)]
     [InlineData(@"C:\Program Files\PowerShell-Extras\tool.exe -enable", SignalSeverity.Low)]
     public void Service_severity_follows_its_command(string path, SignalSeverity expected) =>
@@ -43,12 +48,23 @@ public class SignalRulesTests
     [InlineData(@"C:\tools\agent --url https://u:SECRET@host/a.exe", @"C:\tools\agent")]
     [InlineData(@"agent https://u:SECRET@host/a.exe", "agent")]
     [InlineData(@"cmd /c set P=SECRET&& a.exe", "cmd")]
+    [InlineData(@"C:\tools\agent SECRET C:\x\a.exe", @"C:\tools\agent")]
+    [InlineData(@"C:\tools\agent key=SECRET a.exe", @"C:\tools\agent")]
+    [InlineData(@"C:\Program Files (x86)\Agent\agent SECRET a.exe", @"C:\Program Files (x86)\Agent\agent")]
     public void Arguments_of_a_service_are_not_repeated(string path, string program)
     {
         var summary = SignalRules.Evaluate(Event("Service Control Manager", 7045, ("ServiceName", "s"), ("ImagePath", path)))!.Summary;
         Assert.DoesNotContain("SECRET", summary);
         Assert.EndsWith($": {program}.", summary);
     }
+
+    [Theory]
+    [InlineData("<Command>powershell</Command><Arguments>-w hidden</Arguments>", SignalSeverity.High)]
+    [InlineData("<Command>powershell</Command><Arguments>-File a.ps1</Arguments>", SignalSeverity.Low)]
+    [InlineData("<Command>powershell.exe</Command>\n      <Arguments>-NoP -enc SQBFAFgA</Arguments>", SignalSeverity.High)]
+    [InlineData("<Command>cmd</Command><Arguments>/c &quot;powershell &quot;-enc&quot; SQBFAFgA&quot;</Arguments>", SignalSeverity.High)]
+    public void Task_severity_follows_its_definition(string content, SignalSeverity expected) =>
+        Assert.Equal(expected, SignalRules.Evaluate(Event(Security, 4698, ("TaskName", "t"), ("TaskContent", $"<Actions><Exec>{content}</Exec></Actions>")))!.Severity);
 
     [Fact]
     public void Protection_exclusions_are_reported_but_other_settings_are_not()

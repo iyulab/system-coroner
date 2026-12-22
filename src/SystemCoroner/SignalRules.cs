@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.RegularExpressions;
 
 namespace SystemCoroner;
@@ -44,7 +45,7 @@ public static partial class SignalRules
                 return Installed(e.Field("ServiceFileName"), Value(e, "ServiceName"));
 
             case (Providers.SecurityAuditing, 4698):
-                var suspiciousTask = IsSuspiciousCommand(e.Field("TaskContent"));
+                var suspiciousTask = IsSuspiciousCommand(TaskText(e.Field("TaskContent")));
                 return Signal(SignalIds.ScheduledTaskCreated, suspiciousTask ? SignalSeverity.High : SignalSeverity.Low, "T1053.005",
                     $"Scheduled task {Value(e, "TaskName")} was created by {Value(e, "SubjectUserName")}{(suspiciousTask ? " and runs a command typical of malware" : "")}.");
 
@@ -118,13 +119,22 @@ public static partial class SignalRules
         _ => null,
     };
 
+    // A task definition keeps the program and its arguments in separate, escaped elements.
+    private static string? TaskText(string? definition) =>
+        definition is null ? null : WebUtility.HtmlDecode(TagPattern().Replace(definition, " "));
+
+    [GeneratedRegex("<[^>]*>", RegexOptions.CultureInvariant)]
+    private static partial Regex TagPattern();
+
     private static bool IsSuspiciousCommand(string? command) => command is not null && SuspiciousCommandPattern().IsMatch(command);
 
-    [GeneratedRegex(@"\\(?:temp|users\\public|perflogs|\$recycle\.bin)\\|%(?:temp|tmp|comspec)%|\\\\127\.0\.0\.1\\|\\admin\$\\|(?:powershell|pwsh)(?:\.exe)?""?\s(?:.*\s)?[-/–—―](?:ec|en?|enc\w*|w\w*\s+(?:h\w*|1))(?:\s|$)|\b(?:mshta|bitsadmin|certutil|regsvr32)(?:\.exe)?\b|downloadstring|frombase64string",
+    [GeneratedRegex(@"\\(?:temp|users\\public|perflogs|\$recycle\.bin)\\|%(?:temp|tmp|comspec)%|\\\\127\.0\.0\.1\\|\\admin\$\\|(?:powershell|pwsh)(?:\.exe)?""?\s(?:.*[\s""'^])?[-/–—―](?:ec|en?|enc\w*|w\w*[""']?[\s:]+[""']?(?:h\w*|1))(?![\w-])|\b(?:mshta|bitsadmin|certutil|regsvr32)(?:\.exe)?\b|downloadstring|frombase64string",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SuspiciousCommandPattern();
 
-    [GeneratedRegex(@"^(?:""[^""]*""|(?:(?!\s+[-/""]|://).)*?\.(?:exe|sys|dll|bat|cmd|ps1)(?=\s|$)|\S+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // An unquoted command line does not say where the program ends, so only the well-known folder may contain a space:
+    // a shortened path is better than repeating an argument that may be a secret.
+    [GeneratedRegex(@"^(?:""[^""]*""|(?:[a-z]:|%\w+%)\\Program Files(?: \(x86\))?\\\S+|\S+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ProgramPattern();
 
     [GeneratedRegex(@"^new user: name=(?<name>[^,]+), UID=(?<uid>\d+)", RegexOptions.CultureInvariant)]

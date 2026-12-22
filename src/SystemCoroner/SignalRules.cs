@@ -129,7 +129,7 @@ public static partial class SignalRules
     private static bool IsSuspiciousCommand(string? command) => command is not null && SuspiciousCommandPattern().IsMatch(command);
 
     [GeneratedRegex(@"\\(?:temp|users\\public|perflogs|\$recycle\.bin)\\|%(?:temp|tmp|comspec)%|\\\\127\.0\.0\.1\\|\\admin\$\\|(?:powershell|pwsh)(?:\.exe)?""?\s(?:.*[\s""'^])?[-/–—―](?:ec|en?|enc\w*|w\w*[""']?[\s:]+[""']?(?:h\w*|1))(?![\w-])|\b(?:mshta|bitsadmin|certutil|regsvr32)(?:\.exe)?\b|downloadstring|frombase64string",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SuspiciousCommandPattern();
 
     // An unquoted command line does not say where the program ends, so only the well-known folder may contain a space:

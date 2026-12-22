@@ -1,5 +1,6 @@
-using System.Net;
 using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
 
 namespace SystemCoroner;
 
@@ -45,7 +46,7 @@ public static partial class SignalRules
                 return Installed(e.Field("ServiceFileName"), Value(e, "ServiceName"));
 
             case (Providers.SecurityAuditing, 4698):
-                var suspiciousTask = IsSuspiciousCommand(TaskText(e.Field("TaskContent")));
+                var suspiciousTask = IsSuspiciousTask(e.Field("TaskContent"));
                 return Signal(SignalIds.ScheduledTaskCreated, suspiciousTask ? SignalSeverity.High : SignalSeverity.Low, "T1053.005",
                     $"Scheduled task {Value(e, "TaskName")} was created by {Value(e, "SubjectUserName")}{(suspiciousTask ? " and runs a command typical of malware" : "")}.");
 
@@ -120,11 +121,23 @@ public static partial class SignalRules
     };
 
     // A task definition keeps the program and its arguments in separate, escaped elements.
-    private static string? TaskText(string? definition) =>
-        definition is null ? null : WebUtility.HtmlDecode(TagPattern().Replace(definition, " "));
+    // The raw text is checked as well, so a definition that cannot be read is not treated as harmless.
+    private static bool IsSuspiciousTask(string? definition)
+    {
+        if (definition is null || IsSuspiciousCommand(definition)) return definition is not null;
+        try
+        {
+            using var reader = XmlReader.Create(new StringReader(definition), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, CheckCharacters = false });
+            return XDocument.Load(reader).Descendants().Where(e => e.Name.LocalName == "Exec").Any(exec =>
+                IsSuspiciousCommand($"{Child(exec, "Command")} {Child(exec, "Arguments")}"));
+        }
+        catch (XmlException)
+        {
+            return false;
+        }
 
-    [GeneratedRegex("<[^>]*>", RegexOptions.CultureInvariant)]
-    private static partial Regex TagPattern();
+        static string? Child(XElement parent, string name) => parent.Elements().FirstOrDefault(e => e.Name.LocalName == name)?.Value.Trim();
+    }
 
     private static bool IsSuspiciousCommand(string? command) => command is not null && SuspiciousCommandPattern().IsMatch(command);
 

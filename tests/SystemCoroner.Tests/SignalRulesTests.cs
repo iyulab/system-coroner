@@ -63,6 +63,9 @@ public class SignalRulesTests
     [InlineData("<Command>powershell</Command><Arguments>-File a.ps1</Arguments>", SignalSeverity.Low)]
     [InlineData("<Command>powershell.exe</Command>\n      <Arguments>-NoP -enc SQBFAFgA</Arguments>", SignalSeverity.High)]
     [InlineData("<Command>cmd</Command><Arguments>/c &quot;powershell &quot;-enc&quot; SQBFAFgA&quot;</Arguments>", SignalSeverity.High)]
+    [InlineData("<Command>powershell</Command><Arguments><![CDATA[-enc SQBFAFgA]]></Arguments>", SignalSeverity.High)]
+    [InlineData("<Arguments>-enc SQBFAFgA</Arguments><Command a='>'>powershell</Command>", SignalSeverity.High)]
+    [InlineData("<Command>powershell -enc SQBFAFgA</Broken>", SignalSeverity.High)]
     public void Task_severity_follows_its_definition(string content, SignalSeverity expected) =>
         Assert.Equal(expected, SignalRules.Evaluate(Event(Security, 4698, ("TaskName", "t"), ("TaskContent", $"<Actions><Exec>{content}</Exec></Actions>")))!.Severity);
 

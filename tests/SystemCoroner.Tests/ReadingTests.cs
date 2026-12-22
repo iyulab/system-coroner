@@ -79,4 +79,33 @@ public class ReadingTests
     [InlineData("Failed password for invalid user test from 192.0.2.3 port 22 ssh2")] // already counted by its "Invalid user" line
     [InlineData("Connection closed by 192.0.2.3 port 22")]
     public void Other_sshd_messages_are_not_logons(string message) => Assert.Null(LogonActivity.FromSshd(message, Start, "web1"));
+
+    [Theory]
+    [InlineData(4776, "Workstation", "PC7", "0xc000006a", "PC7")]
+    [InlineData(4776, "Workstation", "PC7", "0xC0000064", "PC7")]
+    [InlineData(4771, "IpAddress", "::ffff:192.0.2.10", "0x18", "192.0.2.10")]
+    public void A_password_rejected_for_another_machine_is_a_failed_logon(int id, string field, string value, string status, string source)
+    {
+        var logon = LogonActivity.From(Event(Security, id, ("TargetUserName", "admin"), (field, value), ("Status", status)))!;
+        Assert.Equal((LogonActivity.WindowsCredential, false, "admin", source), (logon.Service, logon.Succeeded, logon.Account, logon.Source));
+    }
+
+    [Theory]
+    [InlineData(4776, "0x0")]
+    [InlineData(4776, null)]
+    [InlineData(4771, "0x25")]
+    [InlineData(4771, "0x17")]
+    public void Other_password_checks_are_not_logons(int id, string? status) =>
+        Assert.Null(LogonActivity.From(status is null ? Event(Security, id, ("TargetUserName", "admin")) : Event(Security, id, ("TargetUserName", "admin"), ("Status", status))));
+
+    [Fact]
+    public void One_attempt_recorded_both_ways_is_not_counted_twice()
+    {
+        var correlator = new LogonCorrelator();
+        for (var i = 0; i < 6; i++)
+        {
+            Assert.Empty(correlator.Observe(LogonActivity.From(Event(Security, 4625, ("TargetUserName", "admin"), ("WorkstationName", "PC7")))!));
+            Assert.Empty(correlator.Observe(LogonActivity.From(Event(Security, 4776, ("TargetUserName", "admin"), ("Workstation", "PC7"), ("Status", "0xc000006a")))!));
+        }
+    }
 }

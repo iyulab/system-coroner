@@ -6,7 +6,7 @@ namespace SystemCoroner;
 /// <summary>One attempt to sign in, whatever system recorded it.</summary>
 /// <param name="Time">When it happened.</param>
 /// <param name="Host">The machine that was signed in to.</param>
-/// <param name="Service">What was signed in to: <c>windows</c>, <c>mssql</c> or <c>ssh</c>.</param>
+/// <param name="Service">What was signed in to: <c>windows</c>, <c>windows-credential</c>, <c>mssql</c> or <c>ssh</c>.</param>
 /// <param name="Succeeded">Whether the attempt succeeded.</param>
 /// <param name="Account">The account name as given, without its domain. <c>null</c> when it was not recorded.</param>
 /// <param name="Source">Where it came from: an address, or a workstation name when no address was recorded. <c>null</c> when neither was.</param>
@@ -15,17 +15,27 @@ public sealed partial record LogonActivity(DateTimeOffset Time, string Host, str
     /// <summary>The <see cref="Service"/> value for Windows logons.</summary>
     public const string Windows = "windows";
 
+    /// <summary>
+    /// The <see cref="Service"/> value for passwords checked on behalf of another machine, as a domain controller does. Kept apart from
+    /// <see cref="Windows"/> because a local account's failure is recorded both ways on one machine and would otherwise count twice.
+    /// </summary>
+    public const string WindowsCredential = "windows-credential";
+
     /// <summary>The <see cref="Service"/> value for SQL Server logins.</summary>
     public const string SqlServer = "mssql";
 
     /// <summary>The <see cref="Service"/> value for OpenSSH logins.</summary>
     public const string Ssh = "ssh";
 
-    /// <summary>Reads a Windows logon (4624, 4625) or a SQL Server login (18453, 18454, 18455, 18456). Anything else gives <c>null</c>.</summary>
+    /// <summary>Reads a Windows logon (4624, 4625), a rejected password check (4771, 4776) or a SQL Server login (18453, 18454, 18455, 18456). Anything else gives <c>null</c>.</summary>
     public static LogonActivity? From(SecurityEvent e)
     {
         ArgumentNullException.ThrowIfNull(e);
         if (e.Provider == Providers.SecurityAuditing && e.EventId is (4624 or 4625)) return FromWindows(e);
+        // Failures only: the matching successes say that a password was right, not that somebody arrived.
+        if (e.Provider == Providers.SecurityAuditing && IsRejectedPassword(e))
+            return new LogonActivity(e.Time, e.Host, WindowsCredential, false, AccountName(e.Field("TargetUserName")),
+                Address(e.EventId == 4771 ? e.Field("IpAddress") : e.Field("Workstation")));
         if (Providers.IsSqlServer(e.Provider) && e.EventId is >= 18453 and <= 18456)
         {
             // The client is the last value, "[<localised word>: <address>]".
@@ -34,6 +44,14 @@ public sealed partial record LogonActivity(DateTimeOffset Time, string Host, str
         }
         return null;
     }
+
+    // 0x18 is the Kerberos code for a wrong password; the others (clock skew, expired keys, missing pre-authentication) are not guesses.
+    private static bool IsRejectedPassword(SecurityEvent e) => (e.EventId, e.Field("Status")?.ToLowerInvariant()) switch
+    {
+        (4771, "0x18") => true,
+        (4776, { } status) => status is not ("0x0" or "0x00000000"),
+        _ => false,
+    };
 
     private static LogonActivity? FromWindows(SecurityEvent e)
     {

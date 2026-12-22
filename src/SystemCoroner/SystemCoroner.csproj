@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PackageId>SystemCoroner</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>iyulab</Authors>
+    <Description>Detects intrusion traces in Windows, SQL Server and OpenSSH logs: language-independent event parsing, a signal catalogue mapped to MITRE ATT&amp;CK, and correlation of logon activity (brute force, password spray, distributed guessing, success after failures). No dependencies, Native AOT compatible.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/iyulab/system-coroner</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/iyulab/system-coroner</RepositoryUrl>
+    <PackageTags>security;intrusion-detection;forensics;windows-eventlog;mitre-attack;brute-force</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
+</Project>

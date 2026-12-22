@@ -33,3 +33,7 @@ Thumbs.db
 
 # Test
 coverage.out
+
+# .NET
+bin/
+obj/

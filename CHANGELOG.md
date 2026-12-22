@@ -6,6 +6,13 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [Unreleased]
+
+### Added
+- **`SystemCoroner` .NET library** (`src/SystemCoroner`): detection that other programs can embed, separate from the `coroner` executable. Reads Windows event XML, SQL Server and OpenSSH logons independently of display language, recognises single events that matter, and correlates logons (brute force, spray, distributed and slow guessing, success after failures). No dependencies, Native AOT compatible. Versioned on its own, starting at 0.1.0
+
+---
+
 ## [0.7.0] — 2026-02-22
 
 ### Added

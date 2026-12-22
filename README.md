@@ -41,6 +41,12 @@ report.html generated ✅
 
 ---
 
+## Use the detection in your own program
+
+The `SystemCoroner` .NET library finds the same kind of traces in log records you already collect. It has no dependencies and does no I/O. See [`src/SystemCoroner`](src/SystemCoroner/README.md).
+
+---
+
 ## Quick start
 
 ```bash

@@ -9,6 +9,22 @@
 
 ---
 
+## Library and Executable
+
+The repository holds two products that are built, versioned and released separately.
+
+| | `SystemCoroner` library | `coroner` executable |
+|---|---|---|
+| Location | `src/SystemCoroner` (.NET, NuGet package) | `cmd/coroner`, `internal/`, `scripts/` (Go, single binary) |
+| Question | Does this stream of log records show an attack? | Does this machine carry traces of an intrusion right now? |
+| Input | Records the caller already has | The machine it runs on |
+| I/O | None | Runs collection scripts, calls an LLM, writes a report |
+
+The library must stay free of dependencies and I/O so that agents and servers can embed it. Collection, presentation and
+LLM use belong to the executable. The executable does not use the library yet; both cover logon attacks today.
+
+---
+
 ## Pipeline Overview
 
 ```

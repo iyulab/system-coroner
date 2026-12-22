@@ -73,9 +73,26 @@ jobs:
           go build -ldflags "-s -w -X main.version=ci -X main.commit=${{ github.sha }} -X main.date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             -o build/coroner-${GOOS}-${GOARCH}${ext} ./cmd/coroner
 
+  library:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run library tests
+        run: dotnet run --project tests/SystemCoroner.Tests
+
+      - name: Pack
+        run: dotnet pack src/SystemCoroner -c Release -o build
+
   tag-release:
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, library]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     permissions:
       contents: write

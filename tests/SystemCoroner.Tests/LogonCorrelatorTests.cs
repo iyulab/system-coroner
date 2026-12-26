@@ -121,4 +121,37 @@ public class LogonCorrelatorTests
         var noise = Enumerable.Range(0, 2_000).SelectMany(i => new[] { Fail(i * 0.001, null, $"n{i}"), Fail(i * 0.001, null, "192.0.2.10") });
         Assert.Contains(SignalIds.BruteForce, Run(noise, new LogonCorrelatorOptions { MaxTracked = 50 }));
     }
+
+    [Fact]
+    public void Guesses_minutes_apart_are_found_within_the_hour()
+    {
+        Assert.Equal([SignalIds.SlowGuessing], Run(Enumerable.Range(0, 12).Select(i => Fail(i * 4))));                                 // one account
+        Assert.Equal([SignalIds.SlowGuessing], Run(Enumerable.Range(0, 8).Select(i => Fail(i * 4, $"user{i}"))));                       // many accounts
+        Assert.Equal([SignalIds.SlowGuessing], Run(Enumerable.Range(0, 8).Select(i => Fail(i * 4, source: $"192.0.2.{i}"))));           // many sources
+        Assert.Empty(Run(Enumerable.Range(0, 5).Select(i => Fail(i * 4))));
+        Assert.Empty(Run(Enumerable.Range(0, 5).Select(i => Fail(i * 15))));
+        Assert.Empty(Run(Enumerable.Range(0, 8).Select(i => Fail(i * 0.5))));                                                          // a short burst has its own limits
+    }
+
+    [Fact]
+    public void A_burst_is_not_reported_again_as_slow_guessing() =>
+        Assert.Equal([SignalIds.BruteForce], Run([.. Enumerable.Range(0, 12).Select(i => Fail(i * 0.1)), Fail(14)]));
+
+    [Fact]
+    public void Mistyped_passwords_that_were_then_typed_correctly_do_not_add_up()
+    {
+        Assert.Empty(Run(Enumerable.Range(0, 10).SelectMany(i => new[] { Fail(i * 5), Success(i * 5 + 0.1) })));                         // one person, every session
+        Assert.Empty(Run(Enumerable.Range(0, 10).SelectMany(i => new[] { Fail(i * 5, $"user{i}"), Success(i * 5 + 0.1, $"user{i}") }))); // colleagues behind one address
+        // Somebody else's success answers nothing.
+        Assert.Equal([SignalIds.SlowGuessing], Run(Enumerable.Range(0, 8).SelectMany(i => new[] { Fail(i * 4), Success(i * 4 + 0.1, "other") })));
+    }
+
+    [Fact]
+    public void A_first_success_in_the_middle_of_slow_guessing_is_critical()
+    {
+        LogonActivity[] attack = [.. Enumerable.Range(0, 7).Select(i => Fail(i * 4))];
+        Assert.Equal([SignalIds.SlowGuessing, SignalIds.SuccessAfterFailures], Run([.. attack, Success(28)]));
+        Assert.Equal([SignalIds.SlowGuessing], Run([Success(-1), .. attack, Success(28)]));  // a client that got in before
+        Assert.Equal([SignalIds.SlowGuessing], Run([.. attack, Success(50)]));               // long after the last attempt
+    }
 }

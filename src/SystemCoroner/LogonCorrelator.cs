@@ -18,6 +18,18 @@ public sealed record LogonCorrelatorOptions
     /// <summary>Failures within <see cref="Window"/> that make a following success suspicious.</summary>
     public int FailuresBeforeSuccess { get; init; } = 5;
 
+    /// <summary>
+    /// The period in which steady guessing is counted: attempts minutes apart, too far apart for <see cref="Window"/> and over too soon for the
+    /// 24-hour limits below.
+    /// </summary>
+    public TimeSpan SteadyWindow { get; init; } = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// Failures from one source, or on one account, within <see cref="SteadyWindow"/> and spread over more than <see cref="Window"/>, that count
+    /// as slow guessing. A failure that the same source followed with a success on the same account does not count: that is a mistyped password.
+    /// </summary>
+    public int SteadyFailures { get; init; } = 6;
+
     /// <summary>Different accounts one source fails on, or different sources that fail on one account, in the last 24 hours that count as slow guessing.</summary>
     public int SlowDistinct { get; init; } = 10;
 
@@ -73,7 +85,15 @@ public sealed class LogonCorrelator(LogonCorrelatorOptions? options = null)
                 suspicious = true;
                 summary = $"{Name(logon.Account)} logged on to {logon.Service} from {Name(logon.Source)} for the first time, after {bySource.LastDay(logon.Time).Total} failures from there in 24 hours.";
             }
-            bySource?.AddSuccess(account);
+            // The same for guesses minutes apart, as long as they were still going on.
+            if (!suspicious && bySource?.HasSucceeded(account) != true
+                && Math.Max(StillGuessing(bySource, account, logon.Time), StillGuessing(byAccount, null, logon.Time)) is var steady && steady >= _options.FailuresBeforeSuccess)
+            {
+                suspicious = true;
+                summary = $"{Name(logon.Account)} logged on to {logon.Service} from {Name(logon.Source)} for the first time, after {steady} failures within {_options.SteadyWindow.TotalMinutes:0} minutes.";
+            }
+            bySource?.AddSuccess(account, logon.Time);
+            byAccount?.AddSuccess(logon.Source, logon.Time);
             if (suspicious && (byAccount ?? bySource)!.ShouldReport(SignalIds.SuccessAfterFailures, logon.Time, _options.Window))
                 found.Add(Signal(SignalIds.SuccessAfterFailures, SignalSeverity.Critical, "T1110", summary));
             return found;
@@ -102,6 +122,9 @@ public sealed class LogonCorrelator(LogonCorrelatorOptions? options = null)
                 found.Add(Signal(SignalIds.SlowGuessing, SignalSeverity.Medium, "T1110",
                     $"{Name(logon.Source)} failed to log on to {logon.Service} {total} times as {Math.Max(bySource.DistinctLastDay(logon.Time), 1)} accounts, spread over {hours} hours of the last 24."));
             }
+            else if (IsSteady(bySource, logon.Time, out var steady) && bySource.ShouldReport(SignalIds.SlowGuessing, logon.Time, TimeSpan.FromDays(1)))
+                found.Add(Signal(SignalIds.SlowGuessing, SignalSeverity.Medium, "T1110",
+                    $"{Name(logon.Source)} failed to log on to {logon.Service} {steady} times within {_options.SteadyWindow.TotalMinutes:0} minutes, minutes apart."));
         }
 
         if (byAccount is not null)
@@ -115,6 +138,11 @@ public sealed class LogonCorrelator(LogonCorrelatorOptions? options = null)
                      && byAccount.ShouldReport(SignalIds.SlowGuessing, logon.Time, TimeSpan.FromDays(1)))
                 found.Add(Signal(SignalIds.SlowGuessing, SignalSeverity.Medium, "T1110",
                     $"{daily} different sources failed to log on to {logon.Service} as {Name(logon.Account)} in the last 24 hours."));
+            // One source is reported above; an account adds something only when the attempts came from several.
+            else if (IsSteady(byAccount, logon.Time, out var steady) && byAccount.DistinctSince(logon.Time - _options.SteadyWindow) > 1
+                     && byAccount.ShouldReport(SignalIds.SlowGuessing, logon.Time, TimeSpan.FromDays(1)))
+                found.Add(Signal(SignalIds.SlowGuessing, SignalSeverity.Medium, "T1110",
+                    $"{steady} attempts to log on to {logon.Service} as {Name(logon.Account)} failed within {_options.SteadyWindow.TotalMinutes:0} minutes, from different sources."));
         }
         return found;
 
@@ -126,6 +154,18 @@ public sealed class LogonCorrelator(LogonCorrelatorOptions? options = null)
         var (hours, total) = source.LastDay(now);
         return (hours >= _options.SlowHours && total >= _options.SlowFailures) || source.DistinctLastDay(now) >= _options.SlowDistinct;
     }
+
+    private bool IsSteady(History history, DateTimeOffset now, out int failures)
+    {
+        var (count, first, _) = history.UnresolvedSince(now - _options.SteadyWindow);
+        failures = count;
+        // A burst has been reported as what it is.
+        return count >= _options.SteadyFailures && now - first > _options.Window && !history.ReportedSince(now - _options.SteadyWindow);
+    }
+
+    /// <summary>Unanswered failures of the last <see cref="LogonCorrelatorOptions.SteadyWindow"/>, or 0 when the last one is older than <see cref="LogonCorrelatorOptions.Window"/>.</summary>
+    private int StillGuessing(History? history, string? other, DateTimeOffset now) =>
+        history?.UnresolvedSince(now - _options.SteadyWindow, other) is { } found && now - found.Last <= _options.Window ? found.Count : 0;
 
     private static string Name(string? value) => value is null ? "an unknown name" : SignalRules.Clip(value);
 
@@ -150,7 +190,7 @@ public sealed class LogonCorrelator(LogonCorrelatorOptions? options = null)
         private readonly Dictionary<long, int> _hours = [];
         private readonly Dictionary<string, DateTimeOffset> _reported = [];
         private readonly Dictionary<string, DateTimeOffset> _others = [];
-        private readonly HashSet<string> _succeeded = [];
+        private readonly Dictionary<string, DateTimeOffset> _succeeded = [];
 
         public DateTimeOffset LastSeen { get; set; } = DateTimeOffset.MinValue;
 
@@ -178,6 +218,21 @@ public sealed class LogonCorrelator(LogonCorrelatorOptions? options = null)
             return count;
         }
 
+        /// <summary>Failures that no later success of the same account and source answered.</summary>
+        public (int Count, DateTimeOffset First, DateTimeOffset Last) UnresolvedSince(DateTimeOffset since, string? other = null)
+        {
+            var (count, first, last) = (0, DateTimeOffset.MaxValue, DateTimeOffset.MinValue);
+            foreach (var failure in _recent)
+            {
+                if (failure.Time < since || (other is not null && failure.Other != other)) continue;
+                if (Answered(failure.Other, failure.Time)) continue;
+                count++;
+                if (failure.Time < first) first = failure.Time;
+                if (failure.Time > last) last = failure.Time;
+            }
+            return (count, first, last);
+        }
+
         public int DistinctSince(DateTimeOffset since) =>
             _recent.Where(f => f.Time >= since && f.Other is not null).Select(f => f.Other).Distinct(StringComparer.Ordinal).Count();
 
@@ -185,17 +240,19 @@ public sealed class LogonCorrelator(LogonCorrelatorOptions? options = null)
         {
             var from = now.AddDays(-1);
             var count = 0;
-            foreach (var time in _others.Values)
-                if (time > from) count++;
+            foreach (var (other, time) in _others)
+                if (time > from && !Answered(other, time)) count++;
             return count;
         }
 
-        public void AddSuccess(string? account)
+        public void AddSuccess(string? other, DateTimeOffset time)
         {
-            if (account is not null && _succeeded.Count < MaxRecent) _succeeded.Add(account);
+            if (other is not null && (_succeeded.Count < MaxRecent || _succeeded.ContainsKey(other))) _succeeded[other] = time;
         }
 
-        public bool HasSucceeded(string? account) => account is not null && _succeeded.Contains(account);
+        private bool Answered(string? other, DateTimeOffset failure) => other is not null && _succeeded.TryGetValue(other, out var success) && success >= failure;
+
+        public bool HasSucceeded(string? other) => other is not null && _succeeded.ContainsKey(other);
 
         public (int Hours, int Total) LastDay(DateTimeOffset now)
         {
@@ -204,6 +261,13 @@ public sealed class LogonCorrelator(LogonCorrelatorOptions? options = null)
             foreach (var (hour, count) in _hours)
                 if (hour > from) { hours++; total += count; }
             return (hours, total);
+        }
+
+        public bool ReportedSince(DateTimeOffset since)
+        {
+            foreach (var time in _reported.Values)
+                if (time >= since) return true;
+            return false;
         }
 
         public bool ShouldReport(string id, DateTimeOffset now, TimeSpan quiet)

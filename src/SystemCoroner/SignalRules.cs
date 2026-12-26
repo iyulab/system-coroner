@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
@@ -18,16 +19,16 @@ public static partial class SignalRules
         switch (e.Provider, e.EventId)
         {
             case (Providers.EventLog, 1102):
-                return Signal(SignalIds.LogCleared, SignalSeverity.High, "T1070.001", $"The Security log was cleared by {Value(e, "SubjectUserName")}.");
+                return Signal(SignalIds.LogCleared, SignalSeverity.High, "T1685.005", $"The Security log was cleared by {Value(e, "SubjectUserName")}.");
             case (Providers.EventLog, 104):
-                return Signal(SignalIds.LogCleared, e.Field("Channel") is "System" or "Security" ? SignalSeverity.High : SignalSeverity.Medium, "T1070.001",
+                return Signal(SignalIds.LogCleared, e.Field("Channel") is "System" or "Security" ? SignalSeverity.High : SignalSeverity.Medium, "T1685.005",
                     $"The {Value(e, "Channel")} log was cleared by {Value(e, "SubjectUserName")}.");
 
             // %%8448 and %%8450 are "success removed" and "failure removed"; the other two codes add auditing.
             case (Providers.SecurityAuditing, 4719):
                 var removed = e.Field("AuditPolicyChanges") is { } changes
                               && (changes.Contains("%%8448", StringComparison.Ordinal) || changes.Contains("%%8450", StringComparison.Ordinal));
-                return Signal(SignalIds.AuditPolicyChanged, removed ? SignalSeverity.High : SignalSeverity.Low, "T1562.002",
+                return Signal(SignalIds.AuditPolicyChanged, removed ? SignalSeverity.High : SignalSeverity.Low, "T1685.001",
                     $"Auditing was {(removed ? "reduced" : "changed")} by {Value(e, "SubjectUserName")}.");
 
             case (Providers.SecurityAuditing, 4720):
@@ -41,20 +42,47 @@ public static partial class SignalRules
                     : null;
 
             case (Providers.ServiceControlManager, 7045):
-                return Installed(e.Field("ImagePath"), Value(e, "ServiceName"));
+                return Installed(e.Field("ImagePath"), Value(e, "ServiceName"), e.Field("ServiceType")?.Contains("kernel", StringComparison.OrdinalIgnoreCase) == true);
             case (Providers.SecurityAuditing, 4697):
-                return Installed(e.Field("ServiceFileName"), Value(e, "ServiceName"));
+                return Installed(e.Field("ServiceFileName"), Value(e, "ServiceName"), e.Field("ServiceType") is "0x1" or "0x2");
 
             case (Providers.SecurityAuditing, 4698):
                 var suspiciousTask = IsSuspiciousTask(e.Field("TaskContent"));
                 return Signal(SignalIds.ScheduledTaskCreated, suspiciousTask ? SignalSeverity.High : SignalSeverity.Low, "T1053.005",
                     $"Scheduled task {Value(e, "TaskName")} was created by {Value(e, "SubjectUserName")}{(suspiciousTask ? " and runs a command typical of malware" : "")}.");
 
+            case (Providers.SecurityAuditing, 4688):
+                return From(CommandRules.Process(e.Field("NewProcessName"), null, e.Field("CommandLine"), e.Field("ParentProcessName"), Value(e, "SubjectUserName")));
+            case (Providers.Sysmon, 1):
+                return From(CommandRules.Process(e.Field("Image"), e.Field("OriginalFileName"), e.Field("CommandLine"), e.Field("ParentImage"), Value(e, "User")));
+            case (Providers.PowerShell, 4104):
+                return From(CommandRules.Script(e.Field("ScriptBlockText")));
+            case (Providers.SecurityAuditing, 4657):
+                return From(CommandRules.RegistryValue($@"{e.Field("ObjectName")}\{e.Field("ObjectValueName")}", e.Field("NewValue"), e.Field("ProcessName")));
+            case (Providers.Sysmon, 13):
+                return From(CommandRules.RegistryValue(e.Field("TargetObject"), e.Field("Details"), e.Field("Image")));
+
+            // Windows, installers and process viewers open the logon process too. A memory dump goes through the debug library,
+            // and injected code reads from memory that belongs to no file.
+            case (Providers.Sysmon, 10) when CommandRules.ProgramName(e.Field("TargetImage")) == "lsass" && ReadsMemory(e.Field("GrantedAccess")) && IsDumpOrInjected(e.Field("CallTrace")) && !IsInstalled(e.Field("SourceImage")):
+                return Signal(SignalIds.CredentialTheft, SignalSeverity.High, "T1003.001", $"{Clip(CommandRules.ProgramName(e.Field("SourceImage")))} read the memory that holds logon secrets.");
+
+            // An administrative share takes programs when software is spread from one machine to the next.
+            case (Providers.SecurityAuditing, 5145) when e.Field("ShareName") is { } share && (share.EndsWith(@"\ADMIN$", StringComparison.OrdinalIgnoreCase) || share.EndsWith(@"\C$", StringComparison.OrdinalIgnoreCase))
+                && WritesFile(e.Field("AccessMask")) && IsProgram(e.Field("RelativeTargetName")):
+                return Signal(SignalIds.RemoteExecution, SignalSeverity.Medium, "T1021.002",
+                    $"{Value(e, "SubjectUserName")} wrote the program {Value(e, "RelativeTargetName")} to an administrative share from {Value(e, "IpAddress")}.");
+
+            case (Providers.SecurityAuditing, 4876):
+                return Signal(SignalIds.CredentialTheft, SignalSeverity.Medium, "T1649", $"The certification authority was backed up by {Value(e, "SubjectUserName")}.");
+            case (Providers.SecurityAuditing, 4662 or 4738 or 4742 or 4765 or 4781 or 4794 or 5136 or 5137 or 5141):
+                return From(DirectoryRules.Evaluate(e));
+
             case (Providers.Defender, 5001 or 5010 or 5012):
-                return Signal(SignalIds.ProtectionWeakened, SignalSeverity.High, "T1562.001", "Malware protection was turned off.");
+                return Signal(SignalIds.ProtectionWeakened, SignalSeverity.High, "T1685", "Malware protection was turned off.");
             case (Providers.Defender, 5007):
                 return e.Fields.FirstOrDefault(f => f.Key is "New Value" or "1").Value is { } value && value.Contains(@"\Exclusions\", StringComparison.OrdinalIgnoreCase)
-                    ? Signal(SignalIds.ProtectionWeakened, SignalSeverity.High, "T1562.001", $"Malware protection was given an exclusion: {Clip(value)}.")
+                    ? Signal(SignalIds.ProtectionWeakened, SignalSeverity.High, "T1685", $"Malware protection was given an exclusion: {Clip(value)}.")
                     : null;
             case (Providers.Defender, 1116):
                 return Signal(SignalIds.MalwareDetected, SignalSeverity.High, "T1204", $"Malware was detected: {Value(e, "Threat Name")}.");
@@ -67,8 +95,14 @@ public static partial class SignalRules
 
         return null;
 
-        SecuritySignal Installed(string? path, string name)
+        SecuritySignal? From(Finding? found) => found is null ? null : Signal(found.Id, found.Severity, found.Technique, found.Summary);
+
+        SecuritySignal Installed(string? path, string name, bool driver)
         {
+            if (CommandRules.ProgramName(Program(path)) is "psexesvc" or "remcomsvc" or "paexec" or "winexesvc" or "csexecsvc")
+                return Signal(SignalIds.RemoteExecution, SignalSeverity.Medium, "T1569.002", $"Service {name} was installed to run commands sent from another machine.");
+            if (driver && !IsDriverFolder(path))
+                return Signal(SignalIds.ServiceInstalled, SignalSeverity.High, "T1543.003", $"Driver {name} was installed from an unusual folder: {Clip(Program(path) ?? "unknown path")}.");
             var suspicious = IsSuspiciousCommand(path);
             return Signal(SignalIds.ServiceInstalled, suspicious ? SignalSeverity.High : SignalSeverity.Low, "T1543.003",
                 $"Service {name} was installed{(suspicious ? " and runs a command typical of malware" : "")}: {Clip(Program(path) ?? "unknown path")}.");
@@ -98,7 +132,7 @@ public static partial class SignalRules
     /// <summary>The program of a command line. Arguments are left out because they often hold passwords and tokens.</summary>
     private static string? Program(string? command) => command is null ? null : ProgramPattern().Match(command.Trim()).Value.Trim('"');
 
-    private static string Value(SecurityEvent e, string field) => Clip(e.Field(field) ?? "an unknown name");
+    internal static string Value(SecurityEvent e, string field) => Clip(e.Field(field) ?? "an unknown name");
 
     /// <summary>Keeps attacker-chosen text short and on one line.</summary>
     internal static string Clip(string value)
@@ -139,7 +173,35 @@ public static partial class SignalRules
         static string? Child(XElement parent, string name) => parent.Elements().FirstOrDefault(e => e.Name.LocalName == name)?.Value.Trim();
     }
 
-    private static bool IsSuspiciousCommand(string? command) => command is not null && SuspiciousCommandPattern().IsMatch(command);
+    // PROCESS_VM_READ. Tools that only list processes ask for less.
+    private static bool ReadsMemory(string? access) => Mask(access) is { } mask && (mask & 0x10) != 0;
+
+    private static bool IsDumpOrInjected(string? trace) => trace is not null
+        && (trace.Contains("UNKNOWN(", StringComparison.Ordinal) || trace.Contains("dbgcore", StringComparison.OrdinalIgnoreCase) || trace.Contains("dbghelp", StringComparison.OrdinalIgnoreCase));
+
+    // FILE_WRITE_DATA
+    private static bool WritesFile(string? access) => Mask(access) is { } mask && (mask & 0x2) != 0;
+
+    private static long? Mask(string? value) =>
+        value is not null && value.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+        && long.TryParse(value.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var mask) ? mask : null;
+
+    private static bool IsProgram(string? file) =>
+        file is not null && Path.GetExtension(file.AsSpan()) is { Length: > 0 } extension
+        && (extension.Equals(".exe", StringComparison.OrdinalIgnoreCase) || extension.Equals(".dll", StringComparison.OrdinalIgnoreCase) || extension.Equals(".bat", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".ps1", StringComparison.OrdinalIgnoreCase) || extension.Equals(".sys", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsInstalled(string? path) =>
+        path is null || path.Contains(@":\Program Files", StringComparison.OrdinalIgnoreCase) || path.Contains(@":\ProgramData\Microsoft\Windows Defender\", StringComparison.OrdinalIgnoreCase)
+        || (path.Contains(@":\Windows\", StringComparison.OrdinalIgnoreCase) && !path.Contains(@"\Temp\", StringComparison.OrdinalIgnoreCase)
+            && CommandRules.ProgramName(path) is not ("powershell" or "pwsh" or "rundll32" or "cscript" or "wscript"));
+
+    private static bool IsDriverFolder(string? path) =>
+        path is null || path.Contains(@"system32\", StringComparison.OrdinalIgnoreCase)
+        || path.AsSpan(0, Math.Max(0, path.LastIndexOf('\\'))).EndsWith(@"\Windows", StringComparison.OrdinalIgnoreCase) || path.Contains(@"\Program Files", StringComparison.OrdinalIgnoreCase)
+        || path.Contains(@"\ProgramData\Microsoft\Windows Defender\", StringComparison.OrdinalIgnoreCase) || path.Contains(@"\Windows\WinSxS\", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsSuspiciousCommand(string? command) => command is not null && SuspiciousCommandPattern().IsMatch(command);
 
     [GeneratedRegex(@"\\(?:temp|users\\public|perflogs|\$recycle\.bin)\\|%(?:temp|tmp|comspec)%|\\\\127\.0\.0\.1\\|\\admin\$\\|(?:powershell|pwsh)(?:\.exe)?""?\s(?:.*[\s""'^])?[-/–—―](?:ec|en?|enc\w*|w\w*[""']?[\s:]+[""']?(?:h\w*|1))(?![\w-])|\b(?:mshta|bitsadmin|certutil|regsvr32)(?:\.exe)?\b|downloadstring|frombase64string",
         RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

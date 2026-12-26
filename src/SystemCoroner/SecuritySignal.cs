@@ -19,7 +19,7 @@ public enum SignalSeverity
 /// <summary>A possible trace of an intrusion.</summary>
 /// <param name="Id">A stable identifier, for example <c>log-cleared</c>. See <see cref="SignalIds"/>.</param>
 /// <param name="Severity">How much attention it deserves.</param>
-/// <param name="Technique">The MITRE ATT&amp;CK technique, for example <c>T1070.001</c>.</param>
+/// <param name="Technique">The MITRE ATT&amp;CK technique, for example <c>T1685.005</c>.</param>
 /// <param name="Summary">One sentence stating what was observed. It can contain text chosen by an attacker.</param>
 /// <param name="Time">When it was observed.</param>
 /// <param name="Host">Where it was observed.</param>
@@ -44,6 +44,20 @@ public static class SignalIds
     public const string ProtectionWeakened = "protection-weakened";
     /// <summary>Malware was detected.</summary>
     public const string MalwareDetected = "malware-detected";
+    /// <summary>Stored or remembered credentials were read, exported or requested.</summary>
+    public const string CredentialTheft = "credential-theft";
+    /// <summary>A domain directory was changed in a way that grants or hides control.</summary>
+    public const string DirectoryTampering = "directory-tampering";
+    /// <summary>A command was run on, or from, another machine.</summary>
+    public const string RemoteExecution = "remote-execution";
+    /// <summary>A command that has few everyday uses was run.</summary>
+    public const string SuspiciousCommand = "suspicious-command";
+    /// <summary>Something was set up to run again later.</summary>
+    public const string PersistenceAdded = "persistence-added";
+    /// <summary>Backups or recovery were removed.</summary>
+    public const string RecoveryDisabled = "recovery-disabled";
+    /// <summary>A whole domain was mapped.</summary>
+    public const string Reconnaissance = "reconnaissance";
     /// <summary>A database option that allows running code on the host was enabled.</summary>
     public const string DatabaseCodeExecutionEnabled = "database-code-execution-enabled";
     /// <summary>Many failed logons from one source.</summary>

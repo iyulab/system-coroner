@@ -31,7 +31,7 @@ Webshell detection     Credential dumping          Registry Run keys
 | `persistence` | `scripts/windows/persistence.ps1` | Windows | T1547.001, T1053.005, T1543.003, T1546.001, T1027.010 | ✅ |
 | `lolbin_abuse` | `scripts/windows/lolbin_abuse.ps1` | Windows | T1218.002, T1218.010, T1218.011, T1059.001, T1059.003, T1105 | ✅ |
 | `fileless_attack` | `scripts/windows/fileless_attack.ps1` | Windows | T1546.003, T1055.002, T1059.001, T1620 | ✅ |
-| `log_tampering` | `scripts/windows/log_tampering.ps1` | Windows | T1070.001, T1562.002, T1562.006 | ✅ |
+| `log_tampering` | `scripts/windows/log_tampering.ps1` | Windows | T1685.005, T1685.001, T1685 | ✅ |
 | `credential_dump` | `scripts/windows/credential_dump.ps1` | Windows | T1003.001, T1003.002, T1003.003, T1552.002 | ✅ |
 | `lateral_movement` | `scripts/windows/lateral_movement.ps1` | Windows | T1021.001, T1021.002, T1021.006, T1570, T1135 | ✅ |
 | `webshell` | `scripts/windows/webshell.ps1` | Windows | T1505.003, T1190, T1036.005 | ✅ |
@@ -42,7 +42,7 @@ Webshell detection     Credential dumping          Registry Run keys
 | `staging_exfiltration` | `scripts/windows/staging_exfiltration.ps1` | Windows | T1074, T1560, T1048, T1052 | ✅ |
 | `c2_connections` | `scripts/linux/c2_connections.sh` | Linux | T1071.001, T1071.004, T1048.003, T1095, T1090 | ✅ |
 | `persistence` | `scripts/linux/persistence.sh` | Linux | T1053.003, T1543.002, T1037.004, T1574.006, T1546.004 | ✅ |
-| `log_tampering` | `scripts/linux/log_tampering.sh` | Linux | T1070.001, T1070.002, T1562.001 | ✅ |
+| `log_tampering` | `scripts/linux/log_tampering.sh` | Linux | T1685.005, T1685.006, T1685 | ✅ |
 | `account_compromise` | `scripts/linux/account_compromise.sh` | Linux | T1136.001, T1098.004, T1110.001 | ✅ |
 | `credential_dump` | `scripts/linux/credential_dump.sh` | Linux | T1003.008, T1003.007, T1552.001 | ✅ |
 | `fileless_attack` | `scripts/linux/fileless_attack.sh` | Linux | T1059.004, T1620, T1027.002 | ✅ |
@@ -241,7 +241,7 @@ Log deletion is one of the strongest indicators that immediately elevates confid
 - Log deletion outside business hours
 - Event patterns immediately before/after log deletion
 
-**MITRE:** T1070 (Indicator Removal), T1562 (Impair Defenses)
+**MITRE:** T1070 (Indicator Removal), T1685 (Disable or Modify Tools)
 
 ---
 

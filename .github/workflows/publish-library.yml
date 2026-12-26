@@ -6,6 +6,12 @@ name: Publish library
 
 on:
   workflow_dispatch:
+    inputs:
+      package:
+        description: Which package to publish
+        type: choice
+        default: all
+        options: [all, SystemCoroner, SystemCoroner.SigmaRules]
 
 permissions:
   contents: read
@@ -28,8 +34,11 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Find the versions that are not out
+        env:
+          PACKAGE: ${{ inputs.package }}
         run: |
           for project in SystemCoroner SystemCoroner.SigmaRules; do
+            [ "$PACKAGE" = all ] || [ "$PACKAGE" = "$project" ] || continue
             version=$(dotnet msbuild "src/$project" -getProperty:Version)
             id=${project,,}
             status=$(curl -s -o /dev/null -w '%{http_code}' "https://api.nuget.org/v3-flatcontainer/$id/$version/$id.nuspec")

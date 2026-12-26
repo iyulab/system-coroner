@@ -123,8 +123,7 @@ public sealed class SigmaRuleSet
             "startswith" => Each(v => s => s.StartsWith(v, by)),
             "endswith" => Each(v => s => s.EndsWith(v, by)),
             "like" => Each(v => { var parts = v.Split('\0'); return s => Like(s, parts, by); }),
-            // Not the backtracking engine: an attacker chooses the text.
-            "re" => Each(v => { var pattern = new Regex(v, RegexOptions.NonBacktracking | RegexOptions.CultureInvariant); return s => pattern.IsMatch(s); }),
+            "re" => Each(Pattern),
             "cidr" => Each(v => { var network = IPNetwork.Parse(v); return s => IPAddress.TryParse(s, out var a) && network.Contains(a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a); }),
             _ => throw new FormatException($"unknown operator {op}"),
         };
@@ -132,6 +131,17 @@ public sealed class SigmaRuleSet
         return e => Read(e, field) is { } s && (all ? Array.TrueForAll(tests, t => t(s)) : Array.Exists(tests, t => t(s)));
 
         Func<string, bool>[] Each(Func<string, Func<string, bool>> make) => [.. values.Select(make)];
+    }
+
+    private static Func<string, bool> Pattern(string pattern)
+    {
+        _ = Make();   // a bad one is refused when the rules are read
+        // Kept only once an event gets this far: together the patterns take many times the memory of the rules, and most are never reached.
+        var made = new Lazy<Regex>(Make);
+        return s => made.Value.IsMatch(s);
+
+        // Not the backtracking engine: an attacker chooses the text.
+        Regex Make() => new(pattern, RegexOptions.NonBacktracking | RegexOptions.CultureInvariant);
     }
 
     /// <summary>The first and the last part are fixed to the ends; the others follow in order, anything between them.</summary>

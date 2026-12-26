@@ -14,6 +14,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `SystemCoroner` 0.3.0: three more groups of single events. Directory changes on a domain controller (replication of password data, SID history, delegation, permissions of the domain and of AdminSDHolder, rogue domain controllers, group policy, trusts). Started programs (Security 4688, Sysmon 1), PowerShell scripts (4104) and registry changes (Security 4657, Sysmon 13) that are rare in administration and common in intrusions. Reads of the logon process, programs written to administrative shares, and drivers outside the system folder. New signal identifiers: `credential-theft`, `directory-tampering`, `remote-execution`, `suspicious-command`, `persistence-added`, `recovery-disabled`, `reconnaissance`
 
 ### Changed
+- `SystemCoroner`: PowerShell scripts are judged statement by statement, and the modules that ship with PowerShell are skipped. A script that downloads a file and runs something unrelated elsewhere is no longer reported, nor are scheduled tasks with the `S4U` logon type
 - `SystemCoroner` 0.3.0: signals use the current MITRE ATT&CK numbers. T1070.001 is now T1685.005, T1562.001 is T1685 and T1562.002 is T1685.001. Programs that compare `SecuritySignal.Technique` need the new numbers; `docs/CHECKS.md` uses them too
 
 ---

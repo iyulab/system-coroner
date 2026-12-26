@@ -56,7 +56,7 @@ public static partial class SignalRules
             case (Providers.Sysmon, 1):
                 return From(CommandRules.Process(e.Field("Image"), e.Field("OriginalFileName"), e.Field("CommandLine"), e.Field("ParentImage"), Value(e, "User")));
             case (Providers.PowerShell, 4104):
-                return From(CommandRules.Script(e.Field("ScriptBlockText")));
+                return From(CommandRules.Script(e.Field("ScriptBlockText"), e.Field("Path")));
             case (Providers.SecurityAuditing, 4657):
                 return From(CommandRules.RegistryValue($@"{e.Field("ObjectName")}\{e.Field("ObjectValueName")}", e.Field("NewValue"), e.Field("ProcessName")));
             case (Providers.Sysmon, 13):

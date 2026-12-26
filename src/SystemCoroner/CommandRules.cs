@@ -37,7 +37,9 @@ internal static class CommandRules
         R(SignalIds.CredentialTheft, High, "T1558.003", "", "requests service tickets to guess their passwords offline", "kerberoast|getuserspns"),
         R(SignalIds.CredentialTheft, Medium, "T1558.003", "setspn", "lists every service account of the domain", " -q ", "*/*"),
         R(SignalIds.CredentialTheft, High, "T1558.004", "", "collects logon replies to guess their passwords offline", "asreproast|asrep-roast|get-asrephash|getnpusers"),
-        R(SignalIds.CredentialTheft, High, "T1550.003", "", "uses a stolen or forged Kerberos ticket", "kerberos::ptt|kerberos::golden|kerberos::silver|rubeus ptt|rubeus.exe ptt| asktgt | asktgs | s4u "),
+        R(SignalIds.CredentialTheft, High, "T1550.003", "", "uses a stolen or forged Kerberos ticket", "kerberos::ptt|kerberos::golden|kerberos::silver|rubeus ptt|rubeus.exe ptt| asktgt | asktgs "),
+        // "S4U" alone is also an ordinary logon type of scheduled tasks.
+        R(SignalIds.CredentialTheft, High, "T1550.003", "", "uses a stolen or forged Kerberos ticket", " s4u ", " -impersonateuser:| -msdsspn:| -tgs:"),
         R(SignalIds.CredentialTheft, High, "T1552.006", "", "searches group policy files for passwords", "cpassword|get-gpppassword|get-gppautologon"),
         R(SignalIds.CredentialTheft, Medium, "T1649", "certutil", "exports the certification authority or its key", " -backupdb| -backupkey| -backup "),
         R(SignalIds.CredentialTheft, Medium, "T1555.004", "cmdkey|vaultcmd", "lists stored credentials", " -list"),
@@ -157,12 +159,36 @@ internal static class CommandRules
     }
 
     /// <summary>Evaluates a script that PowerShell recorded.</summary>
-    public static Finding? Script(string? script)
+    /// <remarks>
+    /// A rule about commands has to be met by one statement: a long script that downloads a file in one place and runs something else in
+    /// another is ordinary. Registry rules look at the whole script, which usually names the key first and writes it later.
+    /// </remarks>
+    /// <param name="script">The text of the script.</param>
+    /// <param name="path">The file it came from, when it came from a file.</param>
+    public static Finding? Script(string? script, string? path)
     {
+        // The modules of PowerShell itself define and list these commands. Profiles lie outside the module folders and stay covered.
+        if (TrustedPath.IsUnder(path, @"Windows\System32\WindowsPowerShell\v1.0\Modules\", @"Windows\SysWOW64\WindowsPowerShell\v1.0\Modules\", @"Program Files\PowerShell\7\Modules\", @"Windows\diagnostics\")) return null;
         var text = Normalise(script);
-        var best = Match(Commands, text, "powershell", null);
+        Rule? best = null;
+        foreach (var statement in Statements(script)) best = Worse(best, Match(Commands, Normalise(statement), "powershell", null));
         if (WritesRegistry(text)) best = Worse(best, Match(Registry, text, "powershell", null));
         return best is null ? null : new(best.Id, best.Severity, best.Technique, $"A PowerShell script {best.What}.");
+    }
+
+    /// <summary>The lines of a script, with the lines that PowerShell reads as one put together.</summary>
+    private static IEnumerable<string> Statements(string? script)
+    {
+        var open = new StringBuilder();
+        foreach (var line in (script ?? "").Split('\n'))
+        {
+            var text = line.TrimEnd();
+            open.Append(text).Append(' ');
+            if (text.EndsWith('`') || text.EndsWith('|') || text.EndsWith('(')) continue;
+            yield return open.ToString();
+            open.Clear();
+        }
+        if (open.Length > 0) yield return open.ToString();
     }
 
     /// <summary>Evaluates a registry value that was written.</summary>

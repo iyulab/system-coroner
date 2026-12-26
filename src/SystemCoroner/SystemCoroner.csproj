@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <PackageId>SystemCoroner</PackageId>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <Authors>iyulab</Authors>
     <Description>Detects intrusion traces in Windows, SQL Server and OpenSSH logs: language-independent event parsing, a signal catalogue mapped to MITRE ATT&amp;CK, and correlation of logon activity (brute force, password spray, distributed guessing, success after failures). No dependencies, Native AOT compatible.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>

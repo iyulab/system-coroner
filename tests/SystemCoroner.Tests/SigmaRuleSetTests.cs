@@ -61,6 +61,33 @@ public class SigmaRuleSetTests
     public void Registry_audit_records_are_read_under_the_names_that_rules_use() =>
         Assert.True(Matches("""["$registry","equals",false,["HKLM\\SOFTWARE\\X\\Y"]]""", ("ObjectName", @"\REGISTRY\MACHINE\SOFTWARE\X"), ("ObjectValueName", "Y")));
 
+    [Theory]
+    [InlineData(@"\REGISTRY\MACHINE\SYSTEM\ControlSet001\Services\EventLog", @"HKLM\SYSTEM\CurrentControlSet\Services\EventLog\Start")]
+    [InlineData(@"\REGISTRY\MACHINE\SYSTEM\ControlSetup\X", @"HKLM\SYSTEM\ControlSetup\X\Start")]
+    [InlineData(@"\REGISTRY\USER\S-1-5-21-1\Software", @"HKU\S-1-5-21-1\Software\Start")]
+    public void A_key_has_the_name_that_rules_use(string key, string name) =>
+        Assert.True(Matches($$"""["$registry","equals",false,[{{System.Text.Json.JsonSerializer.Serialize(name)}}]]""", ("ObjectName", key), ("ObjectValueName", "Start")));
+
+    [Theory]
+    [InlineData("%%1876", "4", "DWORD (0x00000004)")]
+    [InlineData("%%1876", "4294967295", "DWORD (0xffffffff)")]
+    [InlineData("%%1883", "0x0", "QWORD (0x00000000-0x00000000)")]
+    [InlineData("%%1883", "0x1d68fee7614abe0", "QWORD (0x01d68fee-0x7614abe0)")]
+    [InlineData("%%1875", "%%1800", "Binary Data")]
+    [InlineData("%%1873", "", "(Empty)")]
+    [InlineData("%%1873", "4", "4")]
+    public void A_registry_value_is_written_the_way_that_rules_expect(string type, string value, string written) =>
+        Assert.True(Matches($$"""["$details","equals",false,["{{written}}"]]""", ("NewValueType", type), ("NewValue", value)));
+
+    [Theory]
+    [InlineData("S-1-5-18", "HOST$", "S-1-0-0", "-", @"NT AUTHORITY\SYSTEM")]
+    [InlineData("S-1-5-18", "HOST$", "S-1-5-19", "LOCAL SERVICE", @"NT AUTHORITY\LOCAL SERVICE")]
+    [InlineData("S-1-5-18", "HOST$", "S-1-5-21-1-1001", "ann", @"D\ann")]
+    [InlineData("S-1-5-21-1-1001", "ann", "S-1-0-0", "-", @"D\ann")]
+    public void A_program_belongs_to_the_account_it_runs_as(string startedBySid, string startedBy, string forSid, string startedFor, string user) =>
+        Assert.True(Matches($$"""["$user","equals",false,[{{System.Text.Json.JsonSerializer.Serialize(user)}}]]""",
+            ("SubjectUserSid", startedBySid), ("SubjectUserName", startedBy), ("SubjectDomainName", "D"), ("TargetUserSid", forSid), ("TargetUserName", startedFor), ("TargetDomainName", "D")));
+
     [Fact]
     public void A_match_names_the_author()
     {

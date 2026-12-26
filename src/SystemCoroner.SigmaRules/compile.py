@@ -12,7 +12,7 @@ import base64, collections, glob, gzip, json, os, re, sys, yaml
 
 SEC, SYS, PS = "Microsoft-Windows-Security-Auditing", "Microsoft-Windows-Sysmon", "Microsoft-Windows-PowerShell"
 PROC = {"Image": "NewProcessName", "ParentImage": "ParentProcessName", "User": "$user", "ProcessId": "NewProcessId"}
-REG = {"TargetObject": "$registry", "Details": "NewValue", "Image": "ProcessName"}
+REG = {"TargetObject": "$registry", "Details": "$details", "Image": "ProcessName"}
 # category -> [(channel, provider, event numbers, field names that differ, fields that this event does not have)]
 CATEGORY = {
     "process_creation": [("Microsoft-Windows-Sysmon/Operational", SYS, [1], {}, ()), ("Security", SEC, [4688], PROC, ("OriginalFileName", "Description", "Hashes", "IntegrityLevel", "Product", "Company", "ParentCommandLine", "ParentUser", "CurrentDirectory"))],

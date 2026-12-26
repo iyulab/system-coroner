@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -152,16 +153,53 @@ public sealed class SigmaRuleSet
     {
         "$provider" => e.Provider,
         "$channel" => e.Channel,
-        "$id" => e.EventId.ToString(System.Globalization.CultureInfo.InvariantCulture),
-        "$level" => e.Level?.ToString(System.Globalization.CultureInfo.InvariantCulture),
-        "$user" => $@"{e.Fields.GetValueOrDefault("SubjectDomainName")}\{e.Fields.GetValueOrDefault("SubjectUserName")}",
+        "$id" => e.EventId.ToString(CultureInfo.InvariantCulture),
+        "$level" => e.Level?.ToString(CultureInfo.InvariantCulture),
+        "$user" => User(e),
+        "$details" => Details(e.Fields.GetValueOrDefault("NewValueType"), e.Fields.GetValueOrDefault("NewValue")),
         "$registry" => Registry($@"{e.Fields.GetValueOrDefault("ObjectName")}\{e.Fields.GetValueOrDefault("ObjectValueName")}"),
         _ => e.Fields.GetValueOrDefault(field),
     };
 
-    /// <summary>The kernel's name of a key, written the way the rules write it.</summary>
-    private static string Registry(string path) =>
-        path.StartsWith(@"\REGISTRY\MACHINE\", StringComparison.OrdinalIgnoreCase) ? @"HKLM\" + path[18..]
-        : path.StartsWith(@"\REGISTRY\USER\", StringComparison.OrdinalIgnoreCase) ? @"HKU\" + path[15..]
-        : path;
+    // The rules are written for the values that Sysmon records. The audit records of Windows say the same differently.
+
+    /// <summary>The account a program runs as: the one it was started for when Windows names one, else the one that started it.</summary>
+    private static string User(SecurityEvent e)
+    {
+        var who = e.Fields.GetValueOrDefault("TargetUserName") is { Length: > 0 } and not "-" ? "Target" : "Subject";
+        return e.Fields.GetValueOrDefault(who + "UserSid") switch
+        {
+            "S-1-5-18" => @"NT AUTHORITY\SYSTEM",   // recorded under the name of the computer
+            "S-1-5-19" => @"NT AUTHORITY\LOCAL SERVICE",
+            "S-1-5-20" => @"NT AUTHORITY\NETWORK SERVICE",
+            _ => $@"{e.Fields.GetValueOrDefault(who + "DomainName")}\{e.Fields.GetValueOrDefault(who + "UserName")}",
+        };
+    }
+
+    private const string Machine = @"\REGISTRY\MACHINE\", Users = @"\REGISTRY\USER\", ControlSet = @"SYSTEM\ControlSet";
+
+    private static string Registry(string path)
+    {
+        if (path.StartsWith(Users, StringComparison.OrdinalIgnoreCase)) return @"HKU\" + path[Users.Length..];
+        if (!path.StartsWith(Machine, StringComparison.OrdinalIgnoreCase)) return path;
+        path = path[Machine.Length..];
+        var number = ControlSet.Length;   // of three digits
+        if (path.StartsWith(ControlSet, StringComparison.OrdinalIgnoreCase) && path.Length > number + 3 && path[number + 3] == '\\' && path.AsSpan(number, 3).IndexOfAnyExceptInRange('0', '9') < 0)
+            path = @"SYSTEM\CurrentControlSet" + path[(number + 3)..];
+        return @"HKLM\" + path;
+    }
+
+    private static string? Details(string? type, string? value)
+    {
+        var hex = value?.StartsWith("0x", StringComparison.OrdinalIgnoreCase) == true;
+        var number = ulong.TryParse(hex ? value.AsSpan(2) : value, hex ? NumberStyles.AllowHexSpecifier : NumberStyles.None, CultureInfo.InvariantCulture, out var n);
+        return type switch
+        {
+            "%%1876" when number => $"DWORD (0x{n:x8})",
+            "%%1883" when number => $"QWORD (0x{n >> 32:x8}-0x{n & uint.MaxValue:x8})",
+            "%%1875" => "Binary Data",
+            "%%1873" or "%%1874" or "%%1879" when string.IsNullOrEmpty(value) => "(Empty)",
+            _ => value,
+        };
+    }
 }

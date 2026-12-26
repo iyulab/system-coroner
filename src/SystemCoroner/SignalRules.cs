@@ -191,15 +191,16 @@ public static partial class SignalRules
         && (extension.Equals(".exe", StringComparison.OrdinalIgnoreCase) || extension.Equals(".dll", StringComparison.OrdinalIgnoreCase) || extension.Equals(".bat", StringComparison.OrdinalIgnoreCase)
             || extension.Equals(".ps1", StringComparison.OrdinalIgnoreCase) || extension.Equals(".sys", StringComparison.OrdinalIgnoreCase));
 
+    // Script hosts and library loaders are Windows programs too, but they do what they are told.
     private static bool IsInstalled(string? path) =>
-        path is null || path.Contains(@":\Program Files", StringComparison.OrdinalIgnoreCase) || path.Contains(@":\ProgramData\Microsoft\Windows Defender\", StringComparison.OrdinalIgnoreCase)
-        || (path.Contains(@":\Windows\", StringComparison.OrdinalIgnoreCase) && !path.Contains(@"\Temp\", StringComparison.OrdinalIgnoreCase)
-            && CommandRules.ProgramName(path) is not ("powershell" or "pwsh" or "rundll32" or "cscript" or "wscript"));
+        TrustedPath.IsUnder(path, @"Program Files\", @"Program Files (x86)\", @"ProgramData\Microsoft\Windows Defender\")
+        || (TrustedPath.IsIn(path, @"Windows\System32\", @"Windows\SysWOW64\", @"Windows\System32\wbem\")
+            && CommandRules.ProgramName(path) is not ("rundll32" or "regsvr32" or "cscript" or "wscript" or "cmd" or "taskmgr"));
 
     private static bool IsDriverFolder(string? path) =>
-        path is null || path.Contains(@"system32\", StringComparison.OrdinalIgnoreCase)
-        || path.AsSpan(0, Math.Max(0, path.LastIndexOf('\\'))).EndsWith(@"\Windows", StringComparison.OrdinalIgnoreCase) || path.Contains(@"\Program Files", StringComparison.OrdinalIgnoreCase)
-        || path.Contains(@"\ProgramData\Microsoft\Windows Defender\", StringComparison.OrdinalIgnoreCase) || path.Contains(@"\Windows\WinSxS\", StringComparison.OrdinalIgnoreCase);
+        path is null || TrustedPath.IsIn(path, @"Windows\")
+        || TrustedPath.IsUnder(path, @"Windows\System32\drivers\", @"Windows\System32\DriverStore\", @"Windows\WinSxS\", @"Program Files\", @"Program Files (x86)\", @"ProgramData\Microsoft\Windows Defender\")
+        || TrustedPath.IsIn(path, @"Windows\System32\");
 
     internal static bool IsSuspiciousCommand(string? command) => command is not null && SuspiciousCommandPattern().IsMatch(command);
 

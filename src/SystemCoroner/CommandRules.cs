@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using static SystemCoroner.SignalSeverity;
 
@@ -13,7 +14,7 @@ internal sealed record Finding(string Id, SignalSeverity Severity, string Techni
 /// </remarks>
 internal static class CommandRules
 {
-    private sealed record Rule(string Id, SignalSeverity Severity, string Technique, string[] Programs, string[][] Needles, string What);
+    private sealed record Rule(string Id, SignalSeverity Severity, string Technique, string[] Programs, string[][] Needles, string What, long? Harmless = null);
 
     // "a|b" is "a or b". No programs means any program. See Normalise for the spelling that the texts are compared with.
     private static Rule R(string id, SignalSeverity severity, string technique, string programs, string what, params string[] needles) =>
@@ -123,13 +124,13 @@ internal static class CommandRules
     [
         R(SignalIds.PersistenceAdded, High, "T1547.005", "", "loads a library into the logon process", @"\control\lsa", "security packages"),
         R(SignalIds.PersistenceAdded, High, "T1547.002", "", "loads a library into the logon process", @"\control\lsa", "authentication packages|notification packages"),
-        R(SignalIds.DirectoryTampering, High, "T1098", "", "lets the recovery account of a domain controller log on", "dsrmadminlogonbehavior", "= 1 |= 2 |0x00000001|0x00000002| -d 1 | -d 2 | -value 1 | -value 2 "),
-        R(SignalIds.CredentialTheft, High, "T1112", "", "keeps logon passwords in memory in plain text", @"\wdigest", "uselogoncredential", "= 1 |0x00000001| -d 1 | -value 1 "),
+        R(SignalIds.DirectoryTampering, High, "T1098", "", "lets the recovery account of a domain controller log on", @"\control\lsa", "dsrmadminlogonbehavior") with { Harmless = 0 },
+        R(SignalIds.CredentialTheft, High, "T1112", "", "keeps logon passwords in memory in plain text", @"\wdigest", "uselogoncredential") with { Harmless = 0 },
         R(SignalIds.PersistenceAdded, High, "T1546.012", "", "runs another program whenever a chosen program starts or ends", @"\image file execution options\|\silentprocessexit\", "debugger|monitorprocess"),
         R(SignalIds.PersistenceAdded, High, "T1546.010", "", "loads a library into every program", "appinit_dlls", ".dll"),
         R(SignalIds.SuspiciousCommand, High, "T1548.002", "", "prepares a way around the administrator prompt", @"\ms-settings\shell\open\command|\mscfile\shell\open\command|\exefile\shell\runas\command|\folder\shell\open\command"),
-        R(SignalIds.ProtectionWeakened, High, "T1685", "", "turns off malware protection", @"\windows defender", "disablerealtimemonitoring|disableantispyware|disablebehaviormonitoring|disableioavprotection", "= 1 |0x00000001| -d 1 | -value 1 "),
-        R(SignalIds.RemoteExecution, Medium, "T1021.001", "", "allows remote desktop", "fdenytsconnections", "= 0 |0x00000000| -d 0 | -value 0 "),
+        R(SignalIds.ProtectionWeakened, High, "T1685", "", "turns off malware protection", @"\windows defender", "disablerealtimemonitoring|disableantispyware|disablebehaviormonitoring|disableioavprotection") with { Harmless = 0 },
+        R(SignalIds.RemoteExecution, Medium, "T1021.001", "", "allows remote desktop", @"\control\terminal server|\windows nt\terminal services", "fdenytsconnections") with { Harmless = 1 },
     ];
 
     private static readonly HashSet<string> Interpreters =
@@ -145,13 +146,13 @@ internal static class CommandRules
     {
         var program = ProgramName(image);
         var text = Normalise(command);
-        var starter = ProgramName(parent);
-        if (program == "appcmd" && starter == "iissetup") return null;   // installing the web server itself
-        var best = Match(Commands, text, program, ProgramName(original));
-        if ((program == "reg" && text.Contains(" add ", StringComparison.Ordinal)) || WritesRegistry(text))
+        var published = ProgramName(original);
+        if (program == "appcmd" && TrustedPath.IsFile(parent, @"Windows\System32\inetsrv\iissetup.exe")) return null;   // installing the web server itself
+        var best = Match(Commands, text, program, published);
+        if (((program == "reg" || published == "reg") && text.Contains(" add ", StringComparison.Ordinal)) || WritesRegistry(text))
             best = Worse(best, Match(Registry, text, program, null));
-        if (Interpreters.Contains(program))
-            best = Worse(best, StartedBy(starter));
+        if (Interpreters.Contains(program) || Interpreters.Contains(published))
+            best = Worse(best, StartedBy(ProgramName(parent)));
         return best is null ? null : new(best.Id, best.Severity, best.Technique, $"{SignalRules.Clip(program.Length == 0 ? "A program" : program)}, run by {user}, {best.What}.");
     }
 
@@ -168,7 +169,7 @@ internal static class CommandRules
     public static Finding? RegistryValue(string? path, string? data, string? image)
     {
         // The service manager writes the key of every new service, which the system log records as well.
-        if (path is null || ProgramName(image) == "services") return null;
+        if (path is null || (path.Contains(@"\Services\", StringComparison.OrdinalIgnoreCase) && TrustedPath.IsFile(image, @"Windows\System32\services.exe"))) return null;
         var rule = Match(Registry, Normalise($"{path} = {data}"), "", null);
         if (rule is null && SignalRules.IsSuspiciousCommand(data))
             rule = path.Contains(@"\CurrentVersion\Run", StringComparison.OrdinalIgnoreCase) ? R(SignalIds.PersistenceAdded, High, "T1547.001", "", "makes a command typical of malware run at every logon")
@@ -193,7 +194,24 @@ internal static class CommandRules
         _ => null,
     };
 
-    private static bool WritesRegistry(string text) => text.Contains("itemproperty", StringComparison.Ordinal);
+    private static bool WritesRegistry(string text) => text.Contains("itemproperty", StringComparison.Ordinal) && !text.Contains("remove-itemproperty", StringComparison.Ordinal);
+
+    /// <summary>The number being written, when it can be read. A rule about a switch stays silent only for the harmless number.</summary>
+    private static long? Written(string text)
+    {
+        foreach (var marker in (ReadOnlySpan<string>)["(0x", " -d ", " -value ", " -value:", " = "])
+        {
+            var start = text.LastIndexOf(marker, StringComparison.Ordinal);
+            if (start < 0) continue;
+            var rest = text.AsSpan(start + marker.Length);
+            var end = rest.IndexOfAny(' ', ')', ';');
+            var word = end < 0 ? rest : rest[..end];
+            var hex = marker == "(0x" || word.StartsWith("0x", StringComparison.Ordinal);
+            if (marker != "(0x" && hex) word = word[2..];
+            if (long.TryParse(word, hex ? NumberStyles.AllowHexSpecifier : NumberStyles.None, CultureInfo.InvariantCulture, out var number)) return number;
+        }
+        return null;
+    }
 
     private static Rule? Worse(Rule? first, Rule? second) => first is null || second?.Severity > first.Severity ? second : first;
 
@@ -203,7 +221,8 @@ internal static class CommandRules
         foreach (var rule in rules)
             if ((best is null || rule.Severity > best.Severity)
                 && (rule.Programs.Length == 0 || rule.Programs.Contains(program) || (original is { Length: > 0 } && rule.Programs.Contains(original)))
-                && rule.Needles.All(any => any.Any(n => text.Contains(n, StringComparison.Ordinal))))
+                && rule.Needles.All(any => any.Any(n => text.Contains(n, StringComparison.Ordinal)))
+                && (rule.Harmless is null || Written(text) != rule.Harmless))
                 best = rule;
         return best;
     }

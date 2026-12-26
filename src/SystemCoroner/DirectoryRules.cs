@@ -20,8 +20,9 @@ internal static class DirectoryRules
         var target = SignalRules.Value(e, "TargetUserName");
         switch (e.EventId)
         {
-            case 4662 when IsPerson(e) && (Has(e, "Properties", ReplicateAll) || Has(e, "Properties", ReplicateFiltered)):
-                return new(SignalIds.CredentialTheft, SignalSeverity.High, "T1003.006", $"{by} asked a domain controller to replicate password data.");
+            case 4662 when Has(e, "Properties", ReplicateAll) || Has(e, "Properties", ReplicateFiltered):
+                // Domain controllers and directory synchronisation do this all day. Their names can be imitated, so it is kept as Low.
+                return new(SignalIds.CredentialTheft, LooksLikeService(e.Field("SubjectUserName")) ? SignalSeverity.Low : SignalSeverity.High, "T1003.006", $"{by} asked a domain controller to replicate password data.");
 
             case 4738 or 4742 when IsSet(e.Field("SidHistory")):
             case 4765:
@@ -68,8 +69,8 @@ internal static class DirectoryRules
                 return new(SignalIds.DirectoryTampering, SignalSeverity.Medium, "T1207", $"{Name(e)} was given the service names of a domain controller by {by}.");
             case "msds-allowedtoactonbehalfofotheridentity" or "msds-allowedtodelegateto":
                 return new(SignalIds.DirectoryTampering, SignalSeverity.High, "T1098", $"The accounts that may act for other users on {Name(e)} were changed by {by}.");
-            case "msds-keycredentiallink" when IsPerson(e):
-                return new(SignalIds.DirectoryTampering, SignalSeverity.High, "T1098", $"A logon key was added to {Name(e)} by {by}.");
+            case "msds-keycredentiallink" when !IsItself(e):
+                return new(SignalIds.DirectoryTampering, LooksLikeService(e.Field("SubjectUserName")) ? SignalSeverity.Medium : SignalSeverity.High, "T1098", $"A logon key was added to {Name(e)} by {by}.");
 
             // Whoever controls the domain object or AdminSDHolder controls every administrator.
             case "ntsecuritydescriptor":
@@ -88,9 +89,11 @@ internal static class DirectoryRules
         return null;
     }
 
-    // Computers replicate and register keys for themselves; directory synchronisation has an account of its own.
-    private static bool IsPerson(SecurityEvent e) =>
-        e.Field("SubjectUserName") is { } user && !user.EndsWith('$') && !user.StartsWith("MSOL_", StringComparison.OrdinalIgnoreCase);
+    private static bool LooksLikeService(string? user) => user is not null && (user.EndsWith('$') || user.StartsWith("MSOL_", StringComparison.OrdinalIgnoreCase));
+
+    // A computer registers a key for itself.
+    private static bool IsItself(SecurityEvent e) =>
+        e.Field("SubjectUserName") is { } user && user.EndsWith('$') && e.Field("ObjectDN")?.StartsWith($"CN={user[..^1]},", StringComparison.OrdinalIgnoreCase) == true;
 
     private static string? Type(SecurityEvent e) => e.Field("ObjectClass")?.ToLowerInvariant();
 

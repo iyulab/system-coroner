@@ -68,11 +68,45 @@ public class CommandAndDirectoryTests
     }
 
     [Theory]
-    [InlineData("kim", true)]
-    [InlineData("DC1$", false)]
-    [InlineData("MSOL_0a1b", false)]
-    public void Only_a_person_replicating_the_directory_is_reported(string user, bool reported) =>
-        Assert.Equal(reported, SignalRules.Evaluate(Event(Security, 4662, ("SubjectUserName", user), ("Properties", "%%7688 {1131f6ad-9c07-11d1-f79f-00c04fc2dcd2}"))) is not null);
+    [InlineData("kim", SignalSeverity.High)]
+    [InlineData("-", SignalSeverity.High)]
+    [InlineData("DC1$", SignalSeverity.Low)]
+    [InlineData("MSOL_0a1b", SignalSeverity.Low)]
+    public void Replication_by_what_looks_like_a_service_is_kept_as_low(string user, SignalSeverity expected) =>
+        Assert.Equal(expected, SignalRules.Evaluate(Event(Security, 4662, ("SubjectUserName", user), ("Properties", "%%7688 {1131f6ad-9c07-11d1-f79f-00c04fc2dcd2}")))!.Severity);
+
+    [Theory]
+    [InlineData("PC1$", "CN=PC1,DC=example,DC=com", null)]
+    [InlineData("PC1$", "CN=PC2,DC=example,DC=com", SignalSeverity.Medium)]
+    [InlineData("kim", "CN=PC2,DC=example,DC=com", SignalSeverity.High)]
+    public void A_computer_may_register_a_key_only_for_itself(string user, string dn, SignalSeverity? expected) =>
+        Assert.Equal(expected, SignalRules.Evaluate(Event(Security, 5136, ("SubjectUserName", user), ("ObjectClass", "computer"), ("ObjectDN", dn),
+            ("AttributeLDAPDisplayName", "msDS-KeyCredentialLink"), ("AttributeValue", "x"), ("OperationType", "%%14674")))?.Severity);
+
+    [Theory]
+    [InlineData("reg add HKLM\\X\\WDigest /v UseLogonCredential /d 0x1 /f", true)]
+    [InlineData("reg add HKLM\\X\\WDigest /v UseLogonCredential /d 0 /f", false)]
+    [InlineData("reg add HKLM\\X\\WDigest /v UseLogonCredential /d 00000001 /f", true)]
+    [InlineData("powershell Set-ItemProperty HKLM:\\X\\WDigest UseLogonCredential 1", true)]
+    [InlineData("powershell Set-ItemProperty HKLM:\\X\\WDigest UseLogonCredential -Value:1", true)]
+    [InlineData("powershell Set-ItemProperty HKLM:\\X\\WDigest UseLogonCredential -Value 0", false)]
+    [InlineData("powershell Remove-ItemProperty HKLM:\\X\\WDigest UseLogonCredential", false)]
+    public void Only_the_harmless_number_silences_a_switch(string command, bool reported) => Assert.Equal(reported, Run(command.Split(' ')[0] + ".exe", command) is not null);
+
+    [Fact]
+    public void A_renamed_interpreter_is_still_an_interpreter() =>
+        Assert.Equal("T1505.003", SignalRules.Evaluate(Event(Sysmon, 1, ("Image", @"C:\x\a.exe"), ("OriginalFileName", "Cmd.Exe"), ("CommandLine", "a /c hostname"), ("ParentImage", @"C:\Windows\System32\inetsrv\w3wp.exe")))?.Technique);
+
+    [Theory]
+    [InlineData(@"C:\Windows\System32\inetsrv\iissetup.exe", false)]
+    [InlineData(@"C:\Users\kim\iissetup.exe", true)]
+    public void Only_the_real_web_server_setup_may_add_modules(string parent, bool reported) => Assert.Equal(reported, Run("appcmd.exe", "appcmd install module /name:a", parent) is not null);
+
+    [Theory]
+    [InlineData(@"C:\Windows\System32\services.exe", false)]
+    [InlineData(@"C:\Users\kim\services.exe", true)]
+    public void Only_the_real_service_manager_may_write_services(string image, bool reported) =>
+        Assert.Equal(reported, SignalRules.Evaluate(Event(Sysmon, 13, ("TargetObject", @"HKLM\System\CurrentControlSet\Services\a\ImagePath"), ("Details", @"C:\Users\Public\a.exe"), ("Image", image))) is not null);
 
     [Theory]
     [InlineData("domainDNS", "DC=example,DC=com", "nTSecurityDescriptor", SignalSeverity.High)]
@@ -108,6 +142,10 @@ public class CommandAndDirectoryTests
     [InlineData(@"C:\Users\kim\a.exe", "0x1000", "UNKNOWN(1)", false)]
     [InlineData(@"C:\Program Files\Agent\agent.exe", "0x1010", "UNKNOWN(1)", false)]
     [InlineData(@"C:\Windows\System32\svchost.exe", "0x1410", "UNKNOWN(1)", false)]
+    [InlineData(@"C:\Windows\Tasks\svchost.exe", "0x1410", "UNKNOWN(1)", true)]
+    [InlineData(@"C:\Users\kim\C\Program Files\a.exe", "0x1010", "UNKNOWN(1)", true)]
+    [InlineData(@"C:\Program Files\..\Users\kim\a.exe", "0x1010", "UNKNOWN(1)", true)]
+    [InlineData("-", "0x1010", "UNKNOWN(1)", true)]
     public void Only_unknown_programs_reading_logon_memory_are_reported(string source, string access, string trace, bool reported) =>
         Assert.Equal(reported, SignalRules.Evaluate(Event(Sysmon, 10, ("SourceImage", source), ("TargetImage", @"C:\Windows\system32\lsass.exe"), ("GrantedAccess", access), ("CallTrace", trace))) is not null);
 
@@ -122,6 +160,10 @@ public class CommandAndDirectoryTests
     [Theory]
     [InlineData(@"\SystemRoot\System32\drivers\a.sys", SignalSeverity.Low)]
     [InlineData(@"C:\Windows\a.sys", SignalSeverity.Low)]
+    [InlineData(@"\??\C:\Program Files\Agent\a.sys", SignalSeverity.Low)]
+    [InlineData(@"system32\DRIVERS\a.sys", SignalSeverity.Low)]
+    [InlineData(@"C:\Users\kim\system32\a.sys", SignalSeverity.High)]
+    [InlineData(@"C:\Windows\System32\spool\drivers\color\a.sys", SignalSeverity.High)]
     [InlineData(@"C:\Windows\Temp\a.sys", SignalSeverity.High)]
     [InlineData(@"C:\Tools\a.sys", SignalSeverity.High)]
     [InlineData(@"C:\Tool\a.sys", SignalSeverity.High)]
@@ -131,6 +173,8 @@ public class CommandAndDirectoryTests
     [Theory]
     [InlineData(@"HKLM\System\CurrentControlSet\Control\SecurityProviders\WDigest\UseLogonCredential", "DWORD (0x00000001)", "T1112")]
     [InlineData(@"HKLM\System\CurrentControlSet\Control\SecurityProviders\WDigest\UseLogonCredential", "DWORD (0x00000000)", null)]
+    [InlineData(@"HKLM\System\CurrentControlSet\Control\Terminal Server\fDenyTSConnections", "DWORD (0x00000000)", "T1021.001")]
+    [InlineData(@"HKLM\Schema\wcm://Vendor\metadata\elements\fDenyTSConnections\@default", "Binary Data", null)]
     [InlineData(@"HKCR\Player.folder\shell\open\command\(Default)", @"C:\Program Files\Player\a.exe", null)]
     [InlineData(@"HKU\S-1_Classes\ms-settings\shell\open\command\(Default)", "cmd.exe", "T1548.002")]
     [InlineData(@"HKU\S-1\SOFTWARE\Microsoft\Windows\CurrentVersion\Run\a", @"C:\Users\Public\a.exe", "T1547.001")]

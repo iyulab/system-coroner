@@ -24,6 +24,7 @@ Summary of DRL 1.1 terms:
 
 The embedded rules are a curated subset selected for intrusion detection purposes.
 Rule files are located at: internal/sigma/rules/
+and, compiled, in src/SystemCoroner.SigmaRules (a package of its own under that license).
 
 --------------------------------------------------------------------------------
 sigma-go

@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PackageId>SystemCoroner.SigmaRules</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>SigmaHQ contributors; packaged by iyulab</Authors>
+    <Description>The high and critical Windows rules of SigmaHQ (release r2026-07-01), compiled for SystemCoroner.SigmaRuleSet. The rules are the work of the authors named in each of them and are licensed under the Detection Rule License 1.1: whoever shows a match must show the author of the rule.</Description>
+    <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
+    <PackageProjectUrl>https://github.com/iyulab/system-coroner</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/iyulab/system-coroner</RepositoryUrl>
+    <PackageTags>security;sigma;detection-rules;windows-eventlog;mitre-attack</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="README.md;LICENSE.txt" Pack="true" PackagePath="/" />
+    <EmbeddedResource Include="rules.json.gz" LogicalName="rules.json.gz" />
+    <ProjectReference Include="../SystemCoroner/SystemCoroner.csproj" />
+  </ItemGroup>
+
+</Project>

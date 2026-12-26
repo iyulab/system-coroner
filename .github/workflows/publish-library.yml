@@ -1,6 +1,6 @@
 name: Publish library
 
-# Publishes src/SystemCoroner to NuGet.org at the version in its project file. Runs only when someone starts it.
+# Publishes the .NET packages under src to NuGet.org, each at the version in its project file. A version that is out is left alone. Runs only when someone starts it.
 # This repository holds no NuGet credential: the packages are uploaded as an artifact and the organization's central
 # workflow pushes them. Its allowlist names this file, so renaming it means updating the allowlist first.
 
@@ -27,18 +27,26 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Stop when this version is already out
+      - name: Find the versions that are not out
         run: |
-          version=$(dotnet msbuild src/SystemCoroner -getProperty:Version)
-          status=$(curl -s -o /dev/null -w '%{http_code}' "https://api.nuget.org/v3-flatcontainer/systemcoroner/$version/systemcoroner.nuspec")
-          echo "SystemCoroner $version: $status"
-          [ "$status" = 404 ] || { echo "::error::SystemCoroner $version is already published (or NuGet.org did not answer)"; exit 1; }
+          for project in SystemCoroner SystemCoroner.SigmaRules; do
+            version=$(dotnet msbuild "src/$project" -getProperty:Version)
+            id=${project,,}
+            status=$(curl -s -o /dev/null -w '%{http_code}' "https://api.nuget.org/v3-flatcontainer/$id/$version/$id.nuspec")
+            echo "$project $version: $status"
+            case "$status" in
+              404) echo "$project" >> to-pack.txt ;;
+              200) ;;
+              *) echo "::error::NuGet.org did not answer"; exit 1 ;;
+            esac
+          done
+          [ -s to-pack.txt ] || { echo "::error::Every version is already published"; exit 1; }
 
       - name: Test
         run: dotnet run --project tests/SystemCoroner.Tests
 
       - name: Pack
-        run: dotnet pack src/SystemCoroner -c Release -o nupkgs
+        run: while read -r project; do dotnet pack "src/$project" -c Release -o nupkgs; done < to-pack.txt
 
       - name: Upload the package
         uses: actions/upload-artifact@v4

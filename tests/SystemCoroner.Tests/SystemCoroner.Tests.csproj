@@ -8,6 +8,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/SystemCoroner/SystemCoroner.csproj" />
+    <ProjectReference Include="../../src/SystemCoroner.SigmaRules/SystemCoroner.SigmaRules.csproj" />
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>

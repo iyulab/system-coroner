@@ -88,7 +88,9 @@ jobs:
         run: dotnet run --project tests/SystemCoroner.Tests
 
       - name: Pack
-        run: dotnet pack src/SystemCoroner -c Release -o build
+        run: |
+          dotnet pack src/SystemCoroner -c Release -o build
+          dotnet pack src/SystemCoroner.SigmaRules -c Release -o build
 
   tag-release:
     runs-on: ubuntu-latest

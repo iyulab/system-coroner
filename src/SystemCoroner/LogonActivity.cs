@@ -33,6 +33,12 @@ public sealed partial record LogonActivity(DateTimeOffset Time, string Host, str
     /// <summary>The <see cref="Service"/> value for running a command as another user with <c>sudo</c>.</summary>
     public const string Sudo = "sudo";
 
+    /// <summary>
+    /// Whether the success may have needed no password: sudo writes the same line when its rules ask for none and when it remembers an
+    /// earlier password. Such a success can complete an attack, but it does not show that the failures before it were mistakes.
+    /// </summary>
+    public bool Unconfirmed { get; init; }
+
     // More than sudo can be made to ask for in earnest; it keeps a corrupt number from filling memory.
     private const int MaxAttempts = 100;
 
@@ -89,13 +95,14 @@ public sealed partial record LogonActivity(DateTimeOffset Time, string Host, str
 
     /// <summary>
     /// Reads one <c>su</c> message (the text after the <c>su[pid]:</c> prefix): who became, or failed to become, whom. The line that
-    /// PAM adds for the same attempt gives <c>null</c>, and so does a call by root, which is not asked for a password.
+    /// PAM adds for the same attempt gives <c>null</c>, and so does a success by root, which is not asked for a password. A failure by root is
+    /// read: su names the user who logged in, who may have become somebody else since.
     /// </summary>
     public static LogonActivity? FromSu(string message, DateTimeOffset time, string host)
     {
         ArgumentNullException.ThrowIfNull(message);
         var match = SuPattern().Match(message);
-        return match.Success && match.Groups["caller"].Value != "root"
+        return match.Success && (match.Groups["failed"].Success || match.Groups["caller"].Value != "root")
             ? new LogonActivity(time, host, Su, !match.Groups["failed"].Success, AccountName(match.Groups["account"].Value), match.Groups["caller"].Value)
             : null;
     }
@@ -103,7 +110,7 @@ public sealed partial record LogonActivity(DateTimeOffset Time, string Host, str
     /// <summary>
     /// Reads one <c>sudo</c> message (the text after the <c>sudo:</c> prefix). It reports several wrong passwords in one line, and each
     /// counts as one failure. sudo asks for the caller's own password, so the caller is both the account and the source. A refusal
-    /// (not in sudoers, command not allowed) is not a guess and gives nothing, as does a call by root.
+    /// (not in sudoers, command not allowed) is not a guess and gives nothing, as does a call by root. sudo-rs does not record wrong passwords.
     /// </summary>
     public static IReadOnlyList<LogonActivity> FromSudo(string message, DateTimeOffset time, string host)
     {
@@ -112,7 +119,7 @@ public sealed partial record LogonActivity(DateTimeOffset Time, string Host, str
         if (!match.Success || match.Groups["caller"].Value is var caller && caller == "root") return [];
         var wrong = match.Groups["wrong"];
         var attempts = !wrong.Success ? 1 : int.TryParse(wrong.ValueSpan, out var count) ? Math.Min(count, MaxAttempts) : MaxAttempts;
-        return [.. Enumerable.Repeat(new LogonActivity(time, host, Sudo, !wrong.Success, caller, caller), attempts)];
+        return [.. Enumerable.Repeat(new LogonActivity(time, host, Sudo, !wrong.Success, caller, caller) { Unconfirmed = !wrong.Success }, attempts)];
     }
 
     private static string? AccountName(string? name)
@@ -145,6 +152,6 @@ public sealed partial record LogonActivity(DateTimeOffset Time, string Host, str
     private static partial Regex SuPattern();
 
     // Whatever follows the first field, the command included, is chosen by the user, so only the start of the line is read.
-    [GeneratedRegex(@"^\s*(?<caller>\S+) : (?:(?<wrong>[0-9]+) incorrect password attempts? ;|(?:HOST|TTY|PWD)=)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\s*(?<caller>\S+) :\s+(?:(?<wrong>[0-9]+) incorrect password attempts? ;|(?:HOST|TTY|PWD)=)", RegexOptions.CultureInvariant)]
     private static partial Regex SudoPattern();
 }

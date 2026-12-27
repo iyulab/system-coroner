@@ -168,6 +168,16 @@ public class LogonCorrelatorTests
     }
 
     [Fact]
+    public void A_success_that_may_have_needed_no_password_excuses_no_failure()
+    {
+        LogonActivity Free(double minute) => Success(minute) with { Unconfirmed = true };
+        Assert.Contains(SignalIds.SlowGuessing, Run(Enumerable.Range(0, 10).SelectMany(i => new[] { Fail(i * 5), Free(i * 5 + 0.1) })));
+        var correlator = new LogonCorrelator();
+        correlator.Observe(Free(-60));
+        Assert.Equal(SignalSeverity.High, Enumerable.Range(0, 10).SelectMany(i => correlator.Observe(Fail(i * 0.1))).Single().Severity);
+    }
+
+    [Fact]
     public void A_first_success_in_the_middle_of_slow_guessing_is_critical()
     {
         LogonActivity[] attack = [.. Enumerable.Range(0, 7).Select(i => Fail(i * 4))];

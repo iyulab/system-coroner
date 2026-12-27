@@ -84,6 +84,7 @@ public class ReadingTests
     [InlineData("FAILED SU (to deploy) alice on pts/0", false, "deploy", "alice")]
     [InlineData("FAILED SU (to root) alice on none", false, "root", "alice")]
     [InlineData("(to deploy) alice on pts/0", true, "deploy", "alice")]
+    [InlineData("FAILED SU (to deploy) root on pts/0", false, "deploy", "root")] // logged in as root, may be somebody else by now
     // The name asked for is typed by the user; the caller at the end is written by su.
     [InlineData("FAILED SU (to x) root on none) alice on pts/0", false, "x) root on none", "alice")]
     public void Su_messages_are_read(string message, bool ok, string account, string caller)
@@ -103,13 +104,14 @@ public class ReadingTests
     [InlineData("alice : 1 incorrect password attempt ; TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/id", 1, false)]
     [InlineData("alice : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/id", 1, true)]
     [InlineData("alice : PWD=/ ; USER=root ; COMMAND=/usr/bin/id", 1, true)]
+    [InlineData("alice :  PWD=/ ; USER=root ; COMMAND=/usr/bin/id ", 1, true)] // sudo-rs
     [InlineData("alice : 2147483648 incorrect password attempts ; TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/id", 100, false)]
     public void Sudo_messages_are_read(string message, int attempts, bool ok)
     {
         var logons = LogonActivity.FromSudo(message, Start, "web1");
         Assert.Equal(attempts, logons.Count);
         // sudo asks for the caller's own password, so that is the account being guessed.
-        Assert.All(logons, l => Assert.Equal((LogonActivity.Sudo, ok, "alice", "alice"), (l.Service, l.Succeeded, l.Account, l.Source)));
+        Assert.All(logons, l => Assert.Equal((LogonActivity.Sudo, ok, ok, "alice", "alice"), (l.Service, l.Succeeded, l.Unconfirmed, l.Account, l.Source)));
     }
 
     [Theory]

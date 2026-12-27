@@ -92,8 +92,11 @@ public sealed class LogonCorrelator(LogonCorrelatorOptions? options = null)
                 suspicious = true;
                 summary = $"{Name(logon.Account)} logged on to {logon.Service} from {Name(logon.Source)} for the first time, after {steady} failures within {_options.SteadyWindow.TotalMinutes:0} minutes.";
             }
-            bySource?.AddSuccess(account, logon.Time);
-            byAccount?.AddSuccess(logon.Source, logon.Time);
+            if (!logon.Unconfirmed)
+            {
+                bySource?.AddSuccess(account, logon.Time);
+                byAccount?.AddSuccess(logon.Source, logon.Time);
+            }
             if (suspicious && (byAccount ?? bySource)!.ShouldReport(SignalIds.SuccessAfterFailures, logon.Time, _options.Window))
                 found.Add(Signal(SignalIds.SuccessAfterFailures, SignalSeverity.Critical, "T1110", summary));
             return found;

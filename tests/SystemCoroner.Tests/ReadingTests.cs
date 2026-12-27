@@ -81,6 +81,47 @@ public class ReadingTests
     public void Other_sshd_messages_are_not_logons(string message) => Assert.Null(LogonActivity.FromSshd(message, Start, "web1"));
 
     [Theory]
+    [InlineData("FAILED SU (to deploy) alice on pts/0", false, "deploy", "alice")]
+    [InlineData("FAILED SU (to root) alice on none", false, "root", "alice")]
+    [InlineData("(to deploy) alice on pts/0", true, "deploy", "alice")]
+    // The name asked for is typed by the user; the caller at the end is written by su.
+    [InlineData("FAILED SU (to x) root on none) alice on pts/0", false, "x) root on none", "alice")]
+    public void Su_messages_are_read(string message, bool ok, string account, string caller)
+    {
+        var logon = LogonActivity.FromSu(message, Start, "web1")!;
+        Assert.Equal((LogonActivity.Su, ok, account, caller), (logon.Service, logon.Succeeded, logon.Account, logon.Source));
+    }
+
+    [Theory]
+    [InlineData("(to postgres) root on none")]                                                                          // root is not asked for a password
+    [InlineData("pam_unix(su-l:auth): authentication failure; logname= uid=1002 euid=0 tty= ruser=alice rhost=  user=deploy")] // the same attempt, already counted
+    [InlineData("pam_unix(su:session): session opened for user deploy(uid=1001) by (uid=1002)")]
+    public void Other_su_messages_are_not_logons(string message) => Assert.Null(LogonActivity.FromSu(message, Start, "web1"));
+
+    [Theory]
+    [InlineData("   alice : 3 incorrect password attempts ; TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/id", 3, false)]
+    [InlineData("alice : 1 incorrect password attempt ; TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/id", 1, false)]
+    [InlineData("alice : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/id", 1, true)]
+    [InlineData("alice : PWD=/ ; USER=root ; COMMAND=/usr/bin/id", 1, true)]
+    [InlineData("alice : 2147483648 incorrect password attempts ; TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/id", 100, false)]
+    public void Sudo_messages_are_read(string message, int attempts, bool ok)
+    {
+        var logons = LogonActivity.FromSudo(message, Start, "web1");
+        Assert.Equal(attempts, logons.Count);
+        // sudo asks for the caller's own password, so that is the account being guessed.
+        Assert.All(logons, l => Assert.Equal((LogonActivity.Sudo, ok, "alice", "alice"), (l.Service, l.Succeeded, l.Account, l.Source)));
+    }
+
+    [Theory]
+    [InlineData("root : TTY=pts/0 ; PWD=/ ; USER=deploy ; COMMAND=/usr/bin/id")]
+    [InlineData("alice : a password is required ; TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/id")]
+    [InlineData("alice : user NOT in sudoers ; TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/id")]
+    [InlineData("alice : command not allowed ; TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/id")]
+    [InlineData("alice : user NOT in sudoers ; PWD=/ ; USER=root ; COMMAND=/bin/echo bob : 9 incorrect password attempts ; x")]
+    [InlineData("pam_unix(sudo:auth): authentication failure; logname= uid=1002 euid=0 tty= ruser=alice rhost=  user=alice")]
+    public void Other_sudo_messages_are_not_logons(string message) => Assert.Empty(LogonActivity.FromSudo(message, Start, "web1"));
+
+    [Theory]
     [InlineData(4776, "Workstation", "PC7", "0xc000006a", "PC7")]
     [InlineData(4776, "Workstation", "PC7", "0xC0000064", "PC7")]
     [InlineData(4771, "IpAddress", "::ffff:192.0.2.10", "0x18", "192.0.2.10")]

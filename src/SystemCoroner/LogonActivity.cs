@@ -3,13 +3,13 @@ using System.Text.RegularExpressions;
 
 namespace SystemCoroner;
 
-/// <summary>One attempt to sign in, whatever system recorded it.</summary>
+/// <summary>One attempt to sign in, or to become another user, whatever system recorded it.</summary>
 /// <param name="Time">When it happened.</param>
 /// <param name="Host">The machine that was signed in to.</param>
-/// <param name="Service">What was signed in to: <c>windows</c>, <c>windows-credential</c>, <c>mssql</c> or <c>ssh</c>.</param>
+/// <param name="Service">What was signed in to: <c>windows</c>, <c>windows-credential</c>, <c>mssql</c>, <c>ssh</c>, <c>su</c> or <c>sudo</c>.</param>
 /// <param name="Succeeded">Whether the attempt succeeded.</param>
 /// <param name="Account">The account name as given, without its domain. <c>null</c> when it was not recorded.</param>
-/// <param name="Source">Where it came from: an address, or a workstation name when no address was recorded. <c>null</c> when neither was.</param>
+/// <param name="Source">Where it came from: an address, or a workstation name when no address was recorded. For <c>su</c> and <c>sudo</c>, the user who called it. <c>null</c> when none was.</param>
 public sealed partial record LogonActivity(DateTimeOffset Time, string Host, string Service, bool Succeeded, string? Account, string? Source)
 {
     /// <summary>The <see cref="Service"/> value for Windows logons.</summary>
@@ -26,6 +26,15 @@ public sealed partial record LogonActivity(DateTimeOffset Time, string Host, str
 
     /// <summary>The <see cref="Service"/> value for OpenSSH logins.</summary>
     public const string Ssh = "ssh";
+
+    /// <summary>The <see cref="Service"/> value for becoming another user with <c>su</c>.</summary>
+    public const string Su = "su";
+
+    /// <summary>The <see cref="Service"/> value for running a command as another user with <c>sudo</c>.</summary>
+    public const string Sudo = "sudo";
+
+    // More than sudo can be made to ask for in earnest; it keeps a corrupt number from filling memory.
+    private const int MaxAttempts = 100;
 
     /// <summary>Reads a Windows logon (4624, 4625), a rejected password check (4771, 4776) or a SQL Server login (18453, 18454, 18455, 18456). Anything else gives <c>null</c>.</summary>
     public static LogonActivity? From(SecurityEvent e)
@@ -78,6 +87,34 @@ public sealed partial record LogonActivity(DateTimeOffset Time, string Host, str
             : null;
     }
 
+    /// <summary>
+    /// Reads one <c>su</c> message (the text after the <c>su[pid]:</c> prefix): who became, or failed to become, whom. The line that
+    /// PAM adds for the same attempt gives <c>null</c>, and so does a call by root, which is not asked for a password.
+    /// </summary>
+    public static LogonActivity? FromSu(string message, DateTimeOffset time, string host)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        var match = SuPattern().Match(message);
+        return match.Success && match.Groups["caller"].Value != "root"
+            ? new LogonActivity(time, host, Su, !match.Groups["failed"].Success, AccountName(match.Groups["account"].Value), match.Groups["caller"].Value)
+            : null;
+    }
+
+    /// <summary>
+    /// Reads one <c>sudo</c> message (the text after the <c>sudo:</c> prefix). It reports several wrong passwords in one line, and each
+    /// counts as one failure. sudo asks for the caller's own password, so the caller is both the account and the source. A refusal
+    /// (not in sudoers, command not allowed) is not a guess and gives nothing, as does a call by root.
+    /// </summary>
+    public static IReadOnlyList<LogonActivity> FromSudo(string message, DateTimeOffset time, string host)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        var match = SudoPattern().Match(message);
+        if (!match.Success || match.Groups["caller"].Value is var caller && caller == "root") return [];
+        var wrong = match.Groups["wrong"];
+        var attempts = !wrong.Success ? 1 : int.TryParse(wrong.ValueSpan, out var count) ? Math.Min(count, MaxAttempts) : MaxAttempts;
+        return [.. Enumerable.Repeat(new LogonActivity(time, host, Sudo, !wrong.Success, caller, caller), attempts)];
+    }
+
     private static string? AccountName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
@@ -102,4 +139,12 @@ public sealed partial record LogonActivity(DateTimeOffset Time, string Host, str
     [GeneratedRegex(@"^(?:(?<ok>Accepted \S+ for )|Failed \S+ for (?!invalid user )|Invalid user )(?<user>.*) from (?<address>\S+)(?: port \d+)?(?: ssh2.*)?$",
         RegexOptions.CultureInvariant)]
     private static partial Regex SshdPattern();
+
+    // The account asked for is typed by the user and may contain anything; the greedy match keeps the last, genuine caller.
+    [GeneratedRegex(@"^(?<failed>FAILED SU )?\(to (?<account>.*)\) (?<caller>\S+) on \S+$", RegexOptions.CultureInvariant)]
+    private static partial Regex SuPattern();
+
+    // Whatever follows the first field, the command included, is chosen by the user, so only the start of the line is read.
+    [GeneratedRegex(@"^\s*(?<caller>\S+) : (?:(?<wrong>[0-9]+) incorrect password attempts? ;|(?:HOST|TTY|PWD)=)", RegexOptions.CultureInvariant)]
+    private static partial Regex SudoPattern();
 }

@@ -147,6 +147,27 @@ public class LogonCorrelatorTests
     }
 
     [Fact]
+    public void Guessing_another_accounts_password_with_su_is_found()
+    {
+        LogonActivity Su(double minute, string message) => LogonActivity.FromSu(message, Start.AddMinutes(minute), "web1")!;
+        var guesses = Enumerable.Range(0, 5).Select(i => Su(i * 0.1, "FAILED SU (to deploy) alice on pts/0")).ToList();
+        Assert.Equal([SignalIds.SuccessAfterFailures], Run([.. guesses, Su(1, "(to deploy) alice on pts/0")]));
+        Assert.Empty(Run([.. guesses.Take(3), Su(1, "(to deploy) alice on pts/0")]));  // mistyped
+        Assert.Equal([SignalIds.BruteForce], Run(Enumerable.Range(0, 12).Select(i => Su(i * 0.1, "FAILED SU (to root) alice on pts/0"))));
+    }
+
+    [Fact]
+    public void Guessing_a_password_with_sudo_is_found_and_a_colleague_is_not_blamed()
+    {
+        IReadOnlyList<LogonActivity> Sudo(double minute, string message) => LogonActivity.FromSudo(message, Start.AddMinutes(minute), "web1");
+        const string Rest = " ; TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/id";
+        var guesses = Enumerable.Range(0, 2).SelectMany(i => Sudo(i, "alice : 3 incorrect password attempts" + Rest)).ToList();
+        Assert.Equal([SignalIds.SuccessAfterFailures], Run([.. guesses, .. Sudo(3, "alice : " + Rest[3..])]));
+        Assert.Empty(Run([.. guesses, .. Sudo(3, "bob : " + Rest[3..])]));
+        Assert.Equal([SignalIds.BruteForce], Run(Enumerable.Range(0, 4).SelectMany(i => Sudo(i, "alice : 3 incorrect password attempts" + Rest))));
+    }
+
+    [Fact]
     public void A_first_success_in_the_middle_of_slow_guessing_is_critical()
     {
         LogonActivity[] attack = [.. Enumerable.Range(0, 7).Select(i => Fail(i * 4))];

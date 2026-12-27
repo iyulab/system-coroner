@@ -93,8 +93,15 @@ public class ReadingTests
         Assert.Equal((LogonActivity.Su, ok, account, caller), (logon.Service, logon.Succeeded, logon.Account, logon.Source));
     }
 
+    [Fact]
+    public void A_success_of_su_is_unconfirmed_when_root_called_it()
+    {
+        Assert.True(LogonActivity.FromSu("(to postgres) root on none", Start, "web1")!.Unconfirmed);
+        Assert.False(LogonActivity.FromSu("(to postgres) alice on none", Start, "web1")!.Unconfirmed);
+        Assert.False(LogonActivity.FromSu("FAILED SU (to postgres) root on none", Start, "web1")!.Unconfirmed);
+    }
+
     [Theory]
-    [InlineData("(to postgres) root on none")]                                                                          // root is not asked for a password
     [InlineData("pam_unix(su-l:auth): authentication failure; logname= uid=1002 euid=0 tty= ruser=alice rhost=  user=deploy")] // the same attempt, already counted
     [InlineData("pam_unix(su:session): session opened for user deploy(uid=1001) by (uid=1002)")]
     public void Other_su_messages_are_not_logons(string message) => Assert.Null(LogonActivity.FromSu(message, Start, "web1"));

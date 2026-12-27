@@ -154,6 +154,11 @@ public class LogonCorrelatorTests
         Assert.Equal([SignalIds.SuccessAfterFailures], Run([.. guesses, Su(1, "(to deploy) alice on pts/0")]));
         Assert.Empty(Run([.. guesses.Take(3), Su(1, "(to deploy) alice on pts/0")]));  // mistyped
         Assert.Equal([SignalIds.BruteForce], Run(Enumerable.Range(0, 12).Select(i => Su(i * 0.1, "FAILED SU (to root) alice on pts/0"))));
+        // Logged in as root, then became somebody else: su still says root.
+        Assert.Equal([SignalIds.SuccessAfterFailures], Run([.. Enumerable.Range(0, 5).Select(i => Su(i * 0.1, "FAILED SU (to deploy) root on pts/0")), Su(1, "(to deploy) root on pts/0")]));
+        // A scheduled job of root is not the one who guessed.
+        Assert.Empty(Run([.. guesses, Su(1, "(to deploy) root on none")]));
+        Assert.DoesNotContain(SignalIds.SuccessAfterFailures, Run(Enumerable.Range(0, 60).SelectMany(i => new[] { Su(i * 20, "FAILED SU (to locked) root on none"), Su(i * 20 + 15, "(to deploy) root on none") })));
     }
 
     [Fact]

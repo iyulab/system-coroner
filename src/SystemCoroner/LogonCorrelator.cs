@@ -75,19 +75,21 @@ public sealed class LogonCorrelator(LogonCorrelatorOptions? options = null)
             var from = logon.Time - _options.Window;
             // Several people can share one address, so failures on other accounts count only when the source tried many of them.
             var spraying = bySource?.DistinctSince(from) >= _options.SprayAccounts;
-            var failures = Math.Max(bySource?.FailuresSince(from, spraying ? null : account) ?? 0, byAccount?.FailuresSince(from) ?? 0);
+            // Without a password in it, a success says nothing about what others guessed.
+            var others = logon.Unconfirmed ? null : byAccount;
+            var failures = Math.Max(bySource?.FailuresSince(from, spraying ? null : account) ?? 0, others?.FailuresSince(from) ?? 0);
             var summary = $"{Name(logon.Account)} logged on to {logon.Service} from {Name(logon.Source)} after {failures} failures.";
             var suspicious = failures >= _options.FailuresBeforeSuccess;
 
             // A source that has been guessing for hours and gets in for the first time. One that got in before is a known client.
-            if (!suspicious && bySource is not null && IsSlow(bySource, logon.Time) && !bySource.HasSucceeded(account))
+            if (!suspicious && !logon.Unconfirmed && bySource is not null && IsSlow(bySource, logon.Time) && !bySource.HasSucceeded(account))
             {
                 suspicious = true;
                 summary = $"{Name(logon.Account)} logged on to {logon.Service} from {Name(logon.Source)} for the first time, after {bySource.LastDay(logon.Time).Total} failures from there in 24 hours.";
             }
             // The same for guesses minutes apart, as long as they were still going on.
             if (!suspicious && bySource?.HasSucceeded(account) != true
-                && Math.Max(StillGuessing(bySource, account, logon.Time), StillGuessing(byAccount, null, logon.Time)) is var steady && steady >= _options.FailuresBeforeSuccess)
+                && Math.Max(StillGuessing(bySource, account, logon.Time), StillGuessing(others, null, logon.Time)) is var steady && steady >= _options.FailuresBeforeSuccess)
             {
                 suspicious = true;
                 summary = $"{Name(logon.Account)} logged on to {logon.Service} from {Name(logon.Source)} for the first time, after {steady} failures within {_options.SteadyWindow.TotalMinutes:0} minutes.";

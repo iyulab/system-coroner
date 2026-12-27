@@ -35,7 +35,7 @@ public sealed partial record LogonActivity(DateTimeOffset Time, string Host, str
 
     /// <summary>
     /// Whether the success may have needed no password: sudo writes the same line when its rules ask for none and when it remembers an
-    /// earlier password. Such a success can complete an attack, but it does not show that the failures before it were mistakes.
+    /// earlier password. Such a success can complete the recent guessing of its own source, but it does not show that failures were mistakes.
     /// </summary>
     public bool Unconfirmed { get; init; }
 
@@ -95,16 +95,16 @@ public sealed partial record LogonActivity(DateTimeOffset Time, string Host, str
 
     /// <summary>
     /// Reads one <c>su</c> message (the text after the <c>su[pid]:</c> prefix): who became, or failed to become, whom. The line that
-    /// PAM adds for the same attempt gives <c>null</c>, and so does a success by root, which is not asked for a password. A failure by root is
-    /// read: su names the user who logged in, who may have become somebody else since.
+    /// PAM adds for the same attempt gives <c>null</c>. root is not asked for a password, so its success is <see cref="Unconfirmed"/>; it is
+    /// not left out, because su names the user who logged in, who may have become somebody else since.
     /// </summary>
     public static LogonActivity? FromSu(string message, DateTimeOffset time, string host)
     {
         ArgumentNullException.ThrowIfNull(message);
         var match = SuPattern().Match(message);
-        return match.Success && (match.Groups["failed"].Success || match.Groups["caller"].Value != "root")
-            ? new LogonActivity(time, host, Su, !match.Groups["failed"].Success, AccountName(match.Groups["account"].Value), match.Groups["caller"].Value)
-            : null;
+        if (!match.Success) return null;
+        var (ok, caller) = (!match.Groups["failed"].Success, match.Groups["caller"].Value);
+        return new LogonActivity(time, host, Su, ok, AccountName(match.Groups["account"].Value), caller) { Unconfirmed = ok && caller == "root" };
     }
 
     /// <summary>

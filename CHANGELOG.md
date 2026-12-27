@@ -16,7 +16,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `SystemCoroner` 0.4.0: `SigmaRuleSet` applies public Sigma rules, compiled ahead of time, to one event at a time. Matching time grows with the length of the event only. `Match` returns the rule with its author and link
 - `SystemCoroner.SigmaRules` 0.1.0 (`src/SystemCoroner.SigmaRules`, a separate package under the Detection Rule License 1.1): the 1,111 high and critical Windows rules of SigmaHQ `r2026-07-01`, and the script that compiles them
 - `SystemCoroner` 0.5.0: guesses minutes apart are reported within the hour. Until now a source had to fail 10 times in 10 minutes or keep going for hours; an attempt every few minutes was between the two. `LogonCorrelatorOptions.SteadyWindow` and `SteadyFailures` set the limit, and a first success while such guessing goes on is `success-after-failures`
-- `SystemCoroner` (next): repeated wrong passwords given to `su` and `sudo` are read with `LogonActivity.FromSu` and `FromSudo`, so somebody who is already on a Linux machine and guesses another account's password is found like a guess over the network
+- `SystemCoroner` 0.6.0: repeated wrong passwords given to `su` and `sudo` are read with `LogonActivity.FromSu` and `FromSudo`, so somebody who is already on a Linux machine and guesses another account's password is found like a guess over the network
 
 ### Fixed
 - `SystemCoroner` 0.5.0: a failure that the same source followed with a success on the same account no longer counts towards the 24-hour limits. Ten people behind one address who each mistyped a password once in a day were reported as a successful attack

@@ -117,7 +117,8 @@ public static partial class SignalRules
     /// <param name="command">What the service runs, arguments included; the signal never repeats the arguments.</param>
     /// <param name="time">When it was enabled or started.</param>
     /// <param name="host">The machine it runs on.</param>
-    /// <returns>A signal when the command is typical of malware; otherwise null, as starting a service is ordinary administration.</returns>
+    /// <returns>A signal when the command is typical of malware; otherwise null, as starting a service is ordinary administration.
+    /// The command is matched against common forms, not interpreted: null does not show that it is harmless, and a script it names is not read.</returns>
     public static SecuritySignal? EvaluateLinuxService(string unit, string? command, DateTimeOffset time, string host)
     {
         ArgumentNullException.ThrowIfNull(unit);
@@ -236,23 +237,31 @@ public static partial class SignalRules
     private static partial Regex ProgramPattern();
 
     // Linear in the length of the command, so all of it is read: whoever adds the service could hide the part that matters behind padding.
+    private const string Shell = @"(?:/\S*/)?(?:ba|da|z|k|a)?sh\b";
+    private const string Interpreter = @"(?:/\S*/)?(?:python[\d.]*|perl|ruby|node|php)";
+    // sudo -u root · env A=1 · timeout 5: programs that only start the next one, with their options.
+    private const string Wrappers = @"(?:(?:/\S*/)?(?:sudo|env|exec|nohup|command|setsid|nice|timeout|busybox)\s+(?:(?:-\S+(?:\s+[\w.:-]+)?|\w+=\S*|\d\S*)\s+)*)*";
+    private const string TemporaryFolder = @"(?:/+[^\s/]+/+\.\.)*/+(?:\./+)*(?:tmp|var/+tmp|dev/+shm)/+\S";
+    // & separates commands only when it stands alone: not in quotes, in an address, nor in a redirection such as 2>&1.
+    private const string SameCommand = @"(?:[^;&]|""[^""]*""|'[^']*'|[<>]&|&>|&[^&\s])*";
+    // A pipe into another program is ordinary, and so is one into an interpreter that was given its own code.
+    private const string IntoInterpreter = @"\|&?\s*" + Wrappers + "(?:" + Shell + "|" + Interpreter + @"\s*(?:-\w*\s*)*(?:$|['"";|&}]))";
+    private const string Substituted = @"(?:\b(?:ba|da|z|k|a)?sh\b|\beval\b)[^;|]*(?:<\(|\$\(|`)[^;]*";
+    private const string Decoding = @"\bbase64\s+(?:\S+\s+)*?(?:-\w*[dD]\w*|--decode)\b";
+
     // The program comes first (systemd allows the prefixes @ - : + ! |), after path= or argv[]= in the output of systemctl show,
     // after a separator, or as the script of an interpreter.
-    [GeneratedRegex(@"(?:^[\s@:+!|-]*|path=|argv\[\]=|ExecStart=[\s@:+!|-]*|[;&|'""]\s*|\b(?:(?:ba|da|z|k|a)?sh|python[\d.]*|perl|ruby|node|php)\s+(?:-\S+\s+)*)(?:/tmp|/var/tmp|/dev/shm)/\S", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^[\s@:+!|-]*|path=|argv\[\]=|ExecStart=[\s@:+!|-]*|[;&|'""]\s*)" + Wrappers + "(?:(?:" + Shell + "|" + Interpreter + @")\s+(?:-\S+\s+)*)?" + TemporaryFolder, RegexOptions.NonBacktracking | RegexOptions.CultureInvariant)]
     private static partial Regex TemporaryProgramPattern();
 
-    // curl … | sh · sh <(curl …) · sh -c "$(curl …)". A pipe into another program is ordinary, and so is one into an interpreter that was
-    // given its own code. & separates commands only when it stands alone: not in an address, nor in a redirection such as 2>&1.
-    private const string SameCommand = @"(?:[^;&]|[<>]&|&>|&[^&\s])*";
-    private const string IntoInterpreter = @"\|&?\s*(?:(?:/\S*/)?(?:sudo|env|exec|nohup|command)\s+(?:-\S+\s+)*)*(?:/\S*/)?(?:(?:ba|da|z|k|a)?sh\b|(?:python[\d.]*|perl|ruby|node|php)\s*(?:-\s*)?(?:$|['"";|&]))";
-
-    [GeneratedRegex(@"\b(?:curl|wget)\b" + SameCommand + IntoInterpreter + @"|\b(?:ba|da|z|k|a)?sh\b[^;|]*(?:<\(|\$\(|`)\s*(?:/\S*/)?(?:curl|wget)\b", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant)]
+    // curl … | sh · sh <(curl …) · sh -c "$(curl …)"
+    [GeneratedRegex(@"\b(?:curl|wget)\b" + SameCommand + IntoInterpreter + "|" + Substituted + @"\b(?:curl|wget)\b", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant)]
     private static partial Regex DownloadAndRunPattern();
 
-    [GeneratedRegex(@"/dev/(?:tcp|udp)/|\b(?:nc|ncat|netcat)\b[^;|]*\s(?:-[a-z]*[ec]|--exec|--sh-exec)[\s=]+\S*sh\b|\bsocat\b[^;|]*\bexec:", RegexOptions.NonBacktracking | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"/dev/(?:tcp|udp)/|\b(?:nc|ncat|netcat)\b[^;|]*\s(?:-[a-z]*[ec][\s=]*|--(?:sh-)?exec[\s=]+)['""]?" + Shell + @"|\bsocat\b[^;|]*\b(?:exec|system|shell):", RegexOptions.NonBacktracking | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RemoteShellPattern();
 
-    [GeneratedRegex(@"\bbase64\s+(?:-\S*[dD]\S*|--decode)\b" + SameCommand + IntoInterpreter + @"|\bexec\s*\(.*b64decode", RegexOptions.NonBacktracking | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(Decoding + SameCommand + IntoInterpreter + "|" + Substituted + Decoding + @"|\bexec\s*\(.*b64decode", RegexOptions.NonBacktracking | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
     private static partial Regex HiddenCodePattern();
 
     [GeneratedRegex(@"^new user: name=(?<name>[^,]+), UID=(?<uid>\d+)", RegexOptions.CultureInvariant)]

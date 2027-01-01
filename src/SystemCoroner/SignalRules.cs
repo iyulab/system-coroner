@@ -109,6 +109,28 @@ public static partial class SignalRules
         }
     }
 
+    /// <summary>
+    /// Evaluates the command of a Linux service that was just enabled or started. The log names only the service, so read the
+    /// command from its definition (<c>systemctl show --property=ExecStart</c>, or the unit file).
+    /// </summary>
+    /// <param name="unit">The name of the service.</param>
+    /// <param name="command">What the service runs, arguments included; the signal never repeats the arguments.</param>
+    /// <param name="time">When it was enabled or started.</param>
+    /// <param name="host">The machine it runs on.</param>
+    /// <returns>A signal when the command is typical of malware; otherwise null, as starting a service is ordinary administration.</returns>
+    public static SecuritySignal? EvaluateLinuxService(string unit, string? command, DateTimeOffset time, string host)
+    {
+        ArgumentNullException.ThrowIfNull(unit);
+        if (command is null) return null;
+        var what = TemporaryProgramPattern().IsMatch(command) ? "runs a program from a folder for temporary files"
+            : DownloadAndRunPattern().IsMatch(command) ? "downloads a command and runs it"
+            : RemoteShellPattern().IsMatch(command) ? "gives a shell to another machine"
+            : HiddenCodePattern().IsMatch(command) ? "runs code that it keeps encoded"
+            : null;
+        return what is null ? null
+            : new SecuritySignal(SignalIds.ServiceInstalled, SignalSeverity.High, "T1543.002", $"Service {Clip(unit)} {what}.", time, host);
+    }
+
     /// <summary>Evaluates one message written by the Linux account tools (<c>useradd</c>, <c>usermod</c>, <c>gpasswd</c>).</summary>
     /// <param name="message">The text after the <c>program[pid]:</c> prefix.</param>
     /// <param name="time">When it was written.</param>
@@ -212,6 +234,26 @@ public static partial class SignalRules
     // a shortened path is better than repeating an argument that may be a secret.
     [GeneratedRegex(@"^(?:""[^""]*""|(?:[a-z]:|%\w+%)\\Program Files(?: \(x86\))?\\\S+|\S+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ProgramPattern();
+
+    // Linear in the length of the command, so all of it is read: whoever adds the service could hide the part that matters behind padding.
+    // The program comes first (systemd allows the prefixes @ - : + ! |), after path= or argv[]= in the output of systemctl show,
+    // after a separator, or as the script of an interpreter.
+    [GeneratedRegex(@"(?:^[\s@:+!|-]*|path=|argv\[\]=|ExecStart=[\s@:+!|-]*|[;&|'""]\s*|\b(?:(?:ba|da|z|k|a)?sh|python[\d.]*|perl|ruby|node|php)\s+(?:-\S+\s+)*)(?:/tmp|/var/tmp|/dev/shm)/\S", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant)]
+    private static partial Regex TemporaryProgramPattern();
+
+    // curl … | sh · sh <(curl …) · sh -c "$(curl …)". A pipe into another program is ordinary, and so is one into an interpreter that was
+    // given its own code. & separates commands only when it stands alone: not in an address, nor in a redirection such as 2>&1.
+    private const string SameCommand = @"(?:[^;&]|[<>]&|&>|&[^&\s])*";
+    private const string IntoInterpreter = @"\|&?\s*(?:(?:/\S*/)?(?:sudo|env|exec|nohup|command)\s+(?:-\S+\s+)*)*(?:/\S*/)?(?:(?:ba|da|z|k|a)?sh\b|(?:python[\d.]*|perl|ruby|node|php)\s*(?:-\s*)?(?:$|['"";|&]))";
+
+    [GeneratedRegex(@"\b(?:curl|wget)\b" + SameCommand + IntoInterpreter + @"|\b(?:ba|da|z|k|a)?sh\b[^;|]*(?:<\(|\$\(|`)\s*(?:/\S*/)?(?:curl|wget)\b", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant)]
+    private static partial Regex DownloadAndRunPattern();
+
+    [GeneratedRegex(@"/dev/(?:tcp|udp)/|\b(?:nc|ncat|netcat)\b[^;|]*\s(?:-[a-z]*[ec]|--exec|--sh-exec)[\s=]+\S*sh\b|\bsocat\b[^;|]*\bexec:", RegexOptions.NonBacktracking | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RemoteShellPattern();
+
+    [GeneratedRegex(@"\bbase64\s+(?:-\S*[dD]\S*|--decode)\b" + SameCommand + IntoInterpreter + @"|\bexec\s*\(.*b64decode", RegexOptions.NonBacktracking | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    private static partial Regex HiddenCodePattern();
 
     [GeneratedRegex(@"^new user: name=(?<name>[^,]+), UID=(?<uid>\d+)", RegexOptions.CultureInvariant)]
     private static partial Regex NewUserPattern();

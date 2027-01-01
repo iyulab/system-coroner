@@ -20,7 +20,7 @@ foreach (var e in WindowsEventXml.ParseMany(xml))          // wevtutil qe Securi
 }
 ```
 
-For OpenSSH, use `LogonActivity.FromSshd(message, time, host)`; for `su` and `sudo`, `FromSu` and `FromSudo`; for `useradd` and `usermod`, `SignalRules.EvaluateLinuxAccountMessage`.
+For OpenSSH, use `LogonActivity.FromSshd(message, time, host)`; for `su` and `sudo`, `FromSu` and `FromSudo`; for `useradd` and `usermod`, `SignalRules.EvaluateLinuxAccountMessage`; for the command of a service that was just enabled, `EvaluateLinuxService`.
 
 `SigmaRuleSet` applies public [Sigma](https://sigmahq.io) rules to the same events. The rules come in a package of their own, [`SystemCoroner.SigmaRules`](https://www.nuget.org/packages/SystemCoroner.SigmaRules), because their license is not the one of this library: the author of a rule has to be shown with its match.
 

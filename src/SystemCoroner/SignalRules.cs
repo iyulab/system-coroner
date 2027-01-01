@@ -247,11 +247,11 @@ public static partial class SignalRules
     // A pipe into another program is ordinary, and so is one into an interpreter that was given its own code.
     private const string IntoInterpreter = @"\|&?\s*" + Wrappers + "(?:" + Shell + "|" + Interpreter + @"\s*(?:-\w*\s*)*(?:$|['"";|&}]))";
     private const string Substituted = @"(?:\b(?:ba|da|z|k|a)?sh\b|\beval\b)[^;|]*(?:<\(|\$\(|`)[^;]*";
-    private const string Decoding = @"\bbase64\s+(?:\S+\s+)*?(?:-\w*[dD]\w*|--decode)\b";
+    private const string Decoding = @"\bbase64\s+(?:\S+\s+)*?(?:-\w*[dD]\w*|--d\w*)\b";
 
     // The program comes first (systemd allows the prefixes @ - : + ! |), after path= or argv[]= in the output of systemctl show,
     // after a separator, or as the script of an interpreter.
-    [GeneratedRegex(@"(?:^[\s@:+!|-]*|path=|argv\[\]=|ExecStart=[\s@:+!|-]*|[;&|'""]\s*)" + Wrappers + "(?:(?:" + Shell + "|" + Interpreter + @")\s+(?:-\S+\s+)*)?" + TemporaryFolder, RegexOptions.NonBacktracking | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?:^[\s@:+!|-]*|path=|argv\[\]=|ExecStart=[\s@:+!|-]*|[;&|'""]\s*)" + Wrappers + TemporaryFolder + @"|\b(?:(?:ba|da|z|k|a)?sh|python[\d.]*|perl|ruby|node|php)\s+(?:-\S+\s+)*" + TemporaryFolder, RegexOptions.NonBacktracking | RegexOptions.CultureInvariant)]
     private static partial Regex TemporaryProgramPattern();
 
     // curl … | sh · sh <(curl …) · sh -c "$(curl …)"

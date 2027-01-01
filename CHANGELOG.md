@@ -19,6 +19,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `SystemCoroner` 0.6.0: repeated wrong passwords given to `su` and `sudo` are read with `LogonActivity.FromSu` and `FromSudo`, so somebody who is already on a Linux machine and guesses another account's password is found like a guess over the network
 - `SystemCoroner` 0.7.0: `SignalRules.EvaluateLinuxService` judges the command of a Linux service that was just enabled or started. The log names only the service, so one that downloads a script and runs it looked like any other. You read the definition; the library performs no I/O
 - `SystemCoroner` 0.7.1: `EvaluateLinuxService` also recognises commands started through `sudo`, `env` and similar programs, separators inside quotes, `socat` with `SYSTEM:`, and decoded code passed by substitution
+- `SystemCoroner` 0.7.2: `EvaluateLinuxService` again finds an interpreter that runs a script from a temporary folder wherever it stands in the command; 0.7.1 had narrowed this
 
 ### Fixed
 - `SystemCoroner` 0.5.0: a failure that the same source followed with a success on the same account no longer counts towards the 24-hour limits. Ten people behind one address who each mistyped a password once in a day were reported as a successful attack
